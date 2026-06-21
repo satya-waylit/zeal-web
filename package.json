@@ -1,0 +1,18 @@
+{
+  "name": "zeal-web-spike",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:unit": "node fuzzy.test.mjs && node web/docpack.test.mjs && node web/feeds.test.mjs && node --test web/tarix.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed",
+    "test:fixtures": "node web/tests/fixtures/make-fixture-docset.mjs",
+    "pretest:e2e": "node web/tests/fixtures/make-fixture-docset.mjs"
+  },
+  "dependencies": {
+    "@sqlite.org/sqlite-wasm": "3.53.0-build1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.60.0"
+  }
+}

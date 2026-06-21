@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Test / build output
+test-results/
+playwright-report/
+.playwright-cli/
+
+# Vendored upstream Zeal (github.com/zealdocs/zeal) — reference only, not part of
+# this app's build. Kept locally for source-citation lookups; not committed.
+zeal/
+
+# Local agent / dev tooling, not project source.
+.claude/
+.playwright/
+
+# Regenerable shipped docset bundles — rebuild with `node make-bundles.mjs`.
+web/docsets/
+
+# Superseded single-index corpus (SPEC §495) — regenerable with `node make-docs.mjs`.
+web/docs/
+
+# Loose benchmark / old-corpus SQLite indexes (regenerable; superseded by web/docsets).
+bench.dsidx
+/docset.dsidx
+web/docset.dsidx
+
+# Real third-party docset fixture — large, fetched/dropped locally, not committed.
+# (real-docset.spec.mjs skips when absent; see CLAUDE.md.)
+Django.docset.zip

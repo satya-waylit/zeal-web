@@ -1,0 +1,7 @@
+# The generated import + feed fixtures (rebuilt by `pnpm test:fixtures` / pretest:e2e).
+fixtures/Fixture.docset.zip
+fixtures/Feed.docset.tgz
+# A real third-party docset for the real-docset spec — large (~9 MB), not
+# generated; the spec skips when it's absent. Drop one here (or at the repo root)
+# to run real-docset.spec.mjs.
+fixtures/Django.docset.zip

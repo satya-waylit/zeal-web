@@ -1,0 +1,30 @@
+# Local dev server for the Zeal web spike.
+#
+# Replaces `python3 -m http.server` (which sends everything UNCOMPRESSED and is
+# single-threaded) with Caddy, which:
+#   - compresses responses on the fly with zstd/gzip. The first-visit cost is
+#     vendor/sqlite3.wasm (~845 KB) + vendor/sqlite3.mjs (~565 KB); compression
+#     roughly halves the bytes on the wire (the service worker makes every visit
+#     after the first instant regardless).
+#   - serves the correct Content-Type for .wasm, so the browser compiles the
+#     module while it downloads (streaming compile) instead of buffering first.
+#   - serves no-cache so source edits show on a plain reload during development.
+#     (The app's own service worker handles offline/repeat-visit caching.)
+#
+# Run from the repo root:
+#   caddy run                       # uses this Caddyfile
+# Then open http://localhost:8080
+#
+# Install Caddy: https://caddyserver.com/docs/install  (single static binary).
+
+{
+	admin off
+	auto_https off
+}
+
+:8083 {
+	root * web
+	encode zstd gzip
+	file_server
+	header Cache-Control "no-cache"
+}

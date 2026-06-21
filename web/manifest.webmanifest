@@ -1,0 +1,17 @@
+{
+  "name": "Zeal — offline docs",
+  "short_name": "Zeal",
+  "description": "A fast, offline-first docset browser. Fuzzy-search and read your documentation with no network.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fcfcfd",
+  "theme_color": "#4a4ad6",
+  "icons": [
+    { "src": "./vendor/icons/icon.svg", "type": "image/svg+xml", "sizes": "any", "purpose": "any" },
+    { "src": "./vendor/icons/icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "./vendor/icons/icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "./vendor/icons/maskable-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

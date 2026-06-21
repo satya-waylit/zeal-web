@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (C) Oleg Shparber, et al. <https://zealdocs.org> -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Zeal Web app mark: the brand ⌕ (magnifier) on the house indigo, drawn as
+     vector paths (not text) so it renders with no font dependency. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#4a4ad6"/>
+  <!-- magnifier ring -->
+  <circle cx="224" cy="224" r="104" fill="none" stroke="#ffffff" stroke-width="40"/>
+  <!-- handle -->
+  <line x1="300" y1="300" x2="392" y2="392" stroke="#ffffff" stroke-width="44" stroke-linecap="round"/>
+</svg>
