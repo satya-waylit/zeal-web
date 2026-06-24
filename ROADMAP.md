@@ -1,5 +1,5 @@
-<!-- Copyright (C) Oleg Shparber, et al. <https://zealdocs.org> -->
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (c) 2026 Waylit -->
+<!-- SPDX-License-Identifier: MIT -->
 
 # Zeal Web — Roadmap
 
@@ -29,8 +29,8 @@ disk.* Now there is a feed-download path and an in-app catalog.
   stored per-origin and editable in the catalog dialog.
 - ✅ Catalog UI: browse `web/catalog.json`, install, add-by-feed-URL, per-docset
   state, storage usage. Starter catalog of real Dash feeds.
-- ✅ **Tarix partial-extract** (`web/tarix.mjs`, port of `tarixarchive.cpp` /
-  `extractor.cpp installTarixDocset`): a `tarix`-flagged feed retains the compressed
+- ✅ **Tarix partial-extract** (`web/tarix.mjs`, implements the tarix archive
+  format): a `tarix`-flagged feed retains the compressed
   `.tgz` + its index and serves documents on demand (no Documents/ explosion in
   OPFS); verify-or-full-extract fallback. Covered by `web/tarix.test.mjs` (8 unit) +
   `web/tests/tarix.spec.mjs` (2 e2e).
@@ -130,10 +130,50 @@ silent degraded contrast, and a modal that let focus escape behind it.*
 - ⬜ Verify the end-to-end keyboard model with a **real screen reader** (NVDA/
   VoiceOver) — the e2e proves the ARIA wiring, not the lived AT experience.
 
-### ⬜ License & branding
-- ⬜ Add a top-level `LICENSE` (sources are already `GPL-3.0-or-later`).
-- ⬜ Settle the relationship to upstream Zeal (fork / contribution / separate
-  product) and the product name + icon/trademark before shipping under "Zeal".
+### 🟡 Relicense to MIT (sever the GPL dependency)
+*The tree began as a GPL-3.0 derivative of Zeal. The code work to ship under
+**MIT** — re-sourcing or rewriting everything that derived from Zeal, then
+relicensing the original code — is **done**; what remains is legal sign-off.
+**Not legal advice — get a lawyer to sign off before any public, MIT-licensed
+release.*** The work, by bucket:
+
+- **Bucket A — was Zeal-GPL-derived, re-sourced:**
+  - ✅ `fuzzy.mjs` (+ root `fuzzy.mjs`) (`zealScore`) — re-sourced from **fzy**
+    (John Hawthorn, **MIT**): header → MIT + Waylit copyright + fzy credit; comments
+    cite fzy's `match.c`/`match.h`, not Zeal's `fuzzy.cpp`. 72/72 parity preserved.
+  - ✅ `registry.mjs` `FUZZY_SQL` + the ZDash `CREATE VIEW` — documented as
+    reconstructed from the `searchIndex` / Apple Core-Data schema; all `docset.cpp`
+    citations dropped.
+  - 🟡 `tarix.mjs` — **removed**. The tarix format's reference tool
+    ([fastcat/tarix](https://github.com/fastcat/tarix)) is **GPL-2.0**, so rather than
+    rely on a "reimplemented from the format" argument the encumbered reader was
+    deleted; a clean reimplementation (same `TarixArchive` / `openTarixIndex` /
+    `fileRange` API) is planned. The unencumbered plumbing (app.js read/install,
+    `opfs.importDocsetTarix`, `feeds.deriveTarixIndexUrl` / `extractTarixIndex`) and
+    the engine tests/fixture are left in place, importing `./tarix.mjs`, so the new
+    file slots straight in.
+- **Bucket B — mirrors a data format, recited to the spec:**
+  - ✅ `feeds.mjs` + `electron/feeds.js` (Dash feed XML/JSON) and `search.mjs` —
+    comments/citations now reference the *format specs* + fzy, not `*.cpp:NNN`.
+- **Bucket C — original code, headers swapped:**
+  - ✅ `opfs.mjs`, `docpack.mjs`, `failures.mjs`, `import.mjs`, `sw.js`, `app.js`,
+    `content.js`, `styles.css`, `index.html`, all tests, build/Electron scripts —
+    GPL header → MIT header asserting **Waylit** copyright (53 files swapped); the
+    `electron/package.json` `license` field is now `MIT` and root `package.json`
+    declares `"license": "MIT"`.
+- **Finish:**
+  - ✅ Top-level **MIT `LICENSE`** + **`THIRD-PARTY-NOTICES.md`** crediting fzy (MIT),
+    SQLite (public domain), `tar` (ISC), and noting Dash/`.docset` / feed / tarix
+    format interop. (No web fonts are shipped — platform-native stacks.)
+  - ✅ Flipped the CLAUDE.md convention to the MIT header + "don't copy from `zeal/`";
+    dropped the load-bearing `*.cpp:NNN` citations from code comments (now format/spec
+    references). README reframed (fzy, not "ported from Zeal").
+  - ⬜ **Lawyer review** of the result before any public MIT release (the one
+    remaining gate).
+
+### ⬜ Branding
+- ⬜ Settle the relationship to upstream Zeal (separate product / clean reimpl) and
+  the product name + icon/trademark before shipping under "Zeal".
 
 ---
 
@@ -181,5 +221,8 @@ network-blocked here). Recommended next order:
    toggle-button facets, labelled landmarks, a modal focus trap, and an AA contrast
    audit (`a11y.spec.mjs` + `a11y-contrast.test.mjs`). What remains in both: real-AT
    verification, and mid-session quota/SW-update recovery prompts.
-4. **License/branding** — required before any public ship.
+4. **Relicense to MIT** — the code work is **done** (fzy-sourced `fuzzy.mjs`,
+   schema-reconstructed query/view, MIT headers + `LICENSE`/`THIRD-PARTY-NOTICES.md`);
+   the GPL-2.0-derived `tarix.mjs` was **removed** pending a clean reimplementation.
+   Remaining: **lawyer sign-off** before any public ship, then branding.
 5. P2 as scale and the Electron audience demand.

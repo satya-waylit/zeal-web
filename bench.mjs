@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // M6 benchmark — naive full-scan fuzzy search vs. the LIKE-subsequence
 // pre-filtered two-stage search, on a large (~50k-symbol) synthetic docset.

@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "description": "Electron wrapper (M7) for Zeal Web — runs the same web core as the PWA, adding CORS-free docset feed download, system tray, and an optional global hotkey.",
-  "license": "GPL-3.0-or-later",
-  "author": "Oleg Shparber, et al. <https://zealdocs.org>",
+  "license": "MIT",
+  "author": "Waylit",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

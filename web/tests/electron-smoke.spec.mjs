@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Electron desktop-shell smoke test (SPEC §10, M7) — OPT-IN.
 //

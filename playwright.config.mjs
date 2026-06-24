@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Playwright integration suite for the web spike. Where fuzzy.test.mjs and
 // docpack.test.mjs prove the search core in isolation (node), this drives the

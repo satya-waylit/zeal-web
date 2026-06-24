@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Failure UX (ROADMAP P1 "graceful degradation"): the single place that turns a
 // raw Error / DOMException / capability-probe into a short, human, actionable

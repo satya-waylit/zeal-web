@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // The reading pane (Service-Worker-served HTML into a sandboxed srcdoc frame —
 // Zeal's local-HTTP-server analogue) and theme persistence.

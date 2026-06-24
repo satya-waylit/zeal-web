@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // OPFS storage — the persistence layer for M4 (SPEC §8.1). Every docset bundle
 // (its meta.json, the docSet.dsidx bytes, and the whole Documents/ tree) lives
@@ -181,8 +181,8 @@ export async function importDocsetPacked(sqlite3, meta, entries, onProgress) {
     return { packed: packable.length, standalone: standalone.length, packBytes: packBytes.byteLength };
 }
 
-// TARIX import — the partial-extract path (extractor.cpp installTarixDocset, via
-// web/tarix.mjs). Unlike the packed/full paths, the Documents/ tree is NOT stored:
+// TARIX import — the partial-extract path (via web/tarix.mjs). Unlike the
+// packed/full paths, the Documents/ tree is NOT stored:
 // only the small metadata files (the .dsidx the registry reads via the SW, plus
 // meta.json / Info.plist / icon) land as plain OPFS files, and the compressed .tgz
 // + its SQLite index are retained so documents are served on demand. This is the

@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Builds a realistic synthetic Dash-format .dsidx (a plain SQLite file with a
 // `searchIndex` table) so the spike has something to search. A real Zeal docset

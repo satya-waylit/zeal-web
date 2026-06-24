@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Accessibility contrast audit (ROADMAP P1 a11y). Parses the design tokens out of
 // styles.css and asserts every text/background pairing the UI actually paints

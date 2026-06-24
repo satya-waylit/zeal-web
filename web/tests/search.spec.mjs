@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // The search core, end-to-end in the browser: the ported zealScore UDF runs
 // inside sqlite-wasm over the seeded .dsidx files, the registry merges per-docset

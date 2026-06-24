@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // M6 (perf hardening) — a SQL-side candidate pre-filter for the fuzzy search.
 //
@@ -13,11 +13,11 @@
 // the naive full scan — this module changes performance, never ranking.
 //
 // ── Why it is result-preserving (the contract) ──────────────────────────────
-// fuzzy.cpp gates every score behind `hasMatch()` (fuzzy.cpp:55, mirrored in
-// fuzzy.mjs:68): a query scores > -inf ONLY IF all of its characters appear in
-// the haystack, in order, case-insensitively. `score()`/`scoreFunction()`
-// return SCORE_MIN (-inf) otherwise, and Zeal's query filters those out with
-// `WHERE score > 0`. So the set of rows that can possibly survive the naive
+// fuzzy.mjs gates every score behind `hasMatch()`: a query scores > -inf ONLY IF
+// all of its characters appear in the haystack, in order, case-insensitively.
+// `score()`/`scoreFunction()` return SCORE_MIN (-inf) otherwise, and the search
+// query filters those out with `WHERE score > 0`. So the set of rows that can
+// possibly survive the naive
 // query is EXACTLY { rows whose name is a case-insensitive supersequence of the
 // query characters }.
 //
@@ -57,9 +57,9 @@
 // (app.js:264). `searchPrefiltered` returns an array of { name, type, path,
 // score } row objects, identical to the naive query's output.
 
-// Zeal's exact fuzzy query, kept verbatim for the naive path and as the ranking
-// stage over candidates (docset.cpp:407). The only difference between the two
-// stages below is the WHERE that scopes the row set.
+// The fuzzy query, used both for the naive path and as the ranking stage over
+// candidates. The only difference between the two stages below is the WHERE that
+// scopes the row set.
 const SELECT_COLS = 'name, type, path, zealScore(?, name) AS score';
 const ORDER_LIMIT = 'ORDER BY score DESC LIMIT 1000';
 

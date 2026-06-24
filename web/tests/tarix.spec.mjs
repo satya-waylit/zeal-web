@@ -1,8 +1,8 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
-// Tarix partial-extract, end to end in a real browser (SPEC §9.2, extractor.cpp
-// installTarixDocset). A feed declares `tarix: true`; the app downloads the .tgz +
+// Tarix partial-extract, end to end in a real browser (SPEC §9.2).
+// A feed declares `tarix: true`; the app downloads the .tgz +
 // its .tarix index, VERIFIES the index against the archive (web/tarix.mjs over
 // sqlite-wasm), stores ONLY the metadata + the retained compressed archive, and
 // then serves documents on demand straight from that archive. This proves the

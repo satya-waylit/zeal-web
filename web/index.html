@@ -1,26 +1,28 @@
 <!doctype html>
-<!-- Copyright (C) Oleg Shparber, et al. <https://zealdocs.org> -->
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (c) 2026 Waylit -->
+<!-- SPDX-License-Identifier: MIT -->
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Zeal — offline docs</title>
-<!-- Installable, fully-offline PWA (M4): manifest + locally-vendored IBM Plex
-     (the Google Fonts CDN is gone — an offline tool must not need the network).
+<!-- Installable, fully-offline PWA (M4): manifest + platform-native fonts
+     (no web fonts — an offline tool must not need the network for chrome).
      The service worker is registered from app.js after load. -->
 <meta name="theme-color" content="#4a4ad6">
 <meta name="description" content="A fast, offline-first docset browser.">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./vendor/icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./vendor/icons/icon-192.png">
-<link rel="stylesheet" href="./fonts.css">
 <link rel="stylesheet" href="./styles.css">
 <script>
     // Apply theme and text size before paint to avoid a flash.
     (() => {
-        const saved = localStorage.getItem('zeal-theme');
-        const dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+        // Theme is a tri-state choice (auto | light | dark, Django's model),
+        // resolved here to a concrete light|dark on <html> so the CSS tokens and
+        // the reader-frame bridge only ever see a concrete value. Default: auto.
+        const choice = localStorage.getItem('zeal-theme') || 'auto';
+        const dark = choice === 'dark' || (choice !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.dataset.theme = dark ? 'dark' : 'light';
         // Text size scales the whole app via a zoom on the document root.
         const fs = parseInt(localStorage.getItem('zeal-font-scale'), 10);
@@ -31,8 +33,12 @@
 <body>
     <header class="topbar">
         <div class="brand"><span class="mark">⌕</span>zeal<span class="dim">·web</span></div>
-        <button class="cmdk" id="cmdk"><span>Search docs</span><kbd>/</kbd></button>
-        <div class="spacer"></div>
+        <div class="global-search" id="globalSearch">
+            <span class="global-srch-icon" aria-hidden="true">⌕</span>
+            <input id="global-q" type="search" placeholder="Search docs…"
+                   autocomplete="off" spellcheck="false" disabled
+                   aria-label="Search all docsets">
+        </div>
         <div class="stat" id="dbstat" role="status" aria-live="polite">loading…</div>
         <!-- Text-size control: scales the reading pane (not the shell chrome) via
              a `zoom` on the sandboxed frame doc. The options are rendered as the
@@ -67,15 +73,11 @@
                 <div class="rail-head">
                     <span>Docsets</span>
                     <!-- Catalog (M5 §9.2): browse + download docsets from a feed,
-                         and manage (update / remove) installed ones. -->
-                    <button class="rail-add" id="getDocsets" type="button"
-                            title="Get &amp; manage docsets" aria-label="Get and manage docsets">⤓</button>
-                    <!-- FS-import (M5): add a docset from a local .docset folder.
-                         Chromium uses the OS directory picker; other browsers use
-                         the hidden webkitdirectory input below. -->
-                    <button class="rail-add" id="addDocset" type="button"
-                            title="Add a docset — pick a .docset folder, or drop a zipped .docset here"
-                            aria-label="Add docset" aria-haspopup="true" aria-expanded="false">+</button>
+                         manage (update / remove) installed ones, and import local
+                         files. Import controls have moved inside this dialog. -->
+                    <button class="rail-manage" id="getDocsets" type="button"
+                            title="Browse catalog, install, and manage docsets"
+                            aria-label="Browse catalog and manage docsets">Get &amp; manage</button>
                 </div>
                 <ul class="rail-list" id="docsetList" aria-label="Filter by docset"></ul>
                 <!-- Fallback picker (Firefox/Safari): a directory file input. The

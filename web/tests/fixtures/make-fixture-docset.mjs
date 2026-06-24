@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Builds web/tests/fixtures/Fixture.docset.zip — a tiny but REAL Dash-format
 // .docset (Info.plist + a dash-schema docSet.dsidx + a Documents/ page) packed

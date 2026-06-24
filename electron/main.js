@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 
 // Electron main process (SPEC §10, M7).
 //
@@ -25,8 +25,8 @@
 //   app://zeal/zeal-download/<Name>.docset/... -> userData/docsets/... (native dl,
 //                                         reserved for a future serve-from-disk path)
 //
-// Serving docsets under the same secure origin is the Electron analogue of
-// Zeal's local HttpServer mount (httpserver.h) and of the PWA's Service Worker
+// Serving docsets under the same secure origin is the Electron analogue of a
+// local HTTP server mount and of the PWA's Service Worker
 // (SPEC §8.2): a single prefix->path mount with case-sensitive-by-default path
 // resolution and a path-traversal guard. The renderer is unchanged — it just
 // points its reader <iframe> at app:// URLs instead of the dev server, exactly
@@ -34,8 +34,8 @@
 //
 // (A loopback http://127.0.0.1:<port> server is the alternative and also yields
 // a secure context; we choose app:// to avoid binding a port, to avoid Chromium
-// restricted-port pitfalls that Zeal's main.cpp documents, and to keep the
-// origin stable/private. The trade-off is recorded in README.md.)
+// restricted-port pitfalls, and to keep the origin stable/private. The
+// trade-off is recorded in README.md.)
 
 'use strict';
 
@@ -121,7 +121,7 @@ function registerAppProtocol() {
     const baseResolved = path.resolve(baseDir);
     const target = path.resolve(baseResolved, subPath);
 
-    // Path-traversal guard (httpserver.h / extractor.cpp:137-144 analogue).
+    // Path-traversal guard: the resolved target must stay under the base dir.
     if (target !== baseResolved && !target.startsWith(baseResolved + path.sep)) {
       return new Response('Forbidden', { status: 403 });
     }

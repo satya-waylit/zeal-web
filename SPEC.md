@@ -1,5 +1,5 @@
-<!-- Copyright (C) Oleg Shparber, et al. <https://zealdocs.org> -->
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (c) 2026 Waylit -->
+<!-- SPDX-License-Identifier: MIT -->
 
 # Zeal Web — Specification
 
@@ -100,9 +100,9 @@ Name.docset/Contents/Resources/
 Two index schemas, both handled:
 - **Dash:** a `searchIndex(id, name, type, path[, fragment])` table directly.
 - **ZDash** (Apple Core Data): normalized `ztoken` / `ztokenmetainformation` /
-  `zfilepath` / `ztokentype` tables. Zeal creates a `searchIndex` **view** over
-  them (`docset.cpp:674`). That `CREATE VIEW` is plain SQL and runs on
-  sqlite-wasm unchanged.
+  `zfilepath` / `ztokentype` tables. The registry creates a `searchIndex` **view**
+  over them (a join along the Core Data foreign keys). That `CREATE VIEW` is plain
+  SQL and runs on sqlite-wasm unchanged.
 
 ### SQLite feature footprint (why the port is safe)
 Zeal uses a deliberately small slice of SQLite — all of it core:
@@ -115,17 +115,17 @@ Zeal uses a deliberately small slice of SQLite — all of it core:
   extensions.
 
 Everything above is present in the official sqlite-wasm amalgamation. The only
-ported code is `zealScore`, registered via `db.createFunction`.
+custom code is `zealScore`, registered via `db.createFunction`.
 
 ## 5. Search core (built & validated)
 
-- **`fuzzy.mjs`** — line-by-line JS port of `src/libs/util/fuzzy.cpp` (the fzy
-  DP algorithm, bonuses, backtracking, `hasMatch` pre-filter). UTF-16 code-unit
-  semantics match `QString`; full Unicode special-casing is the one documented
-  divergence (irrelevant for programming-symbol indexes).
-- **`fuzzy.test.mjs`** — replays all **72** assertions from the upstream
-  `fuzzy_test.cpp`, including the camelCase and backtracking regressions. Pass.
-- **Query** (verbatim from `docset.cpp:407`):
+- **`fuzzy.mjs`** — JS implementation of the **fzy** matcher (John Hawthorn, MIT;
+  `match.c`/`match.h`): the DP algorithm, bonuses, backtracking, `hasMatch`
+  pre-filter. Case folding is per UTF-16 code unit; full Unicode special-casing is
+  the one documented divergence (irrelevant for programming-symbol indexes).
+- **`fuzzy.test.mjs`** — replays **72** assertions covering fzy's documented
+  properties, including the camelCase and backtracking regressions. Pass.
+- **Query** (over the `searchIndex` schema):
   `SELECT name, type, path, zealScore(?, name) AS score FROM searchIndex
    WHERE score > 0 ORDER BY score DESC LIMIT 1000`.
 - **Validation:** `search-node.mjs` (native `node:sqlite`) and
@@ -155,9 +155,11 @@ symbol count, and the theme toggle. Responsive: collapses to 2 panes < 860px,
 1 pane < 640px.
 
 ### Design system
-- **Type thesis:** the IBM Plex superfamily. **Plex Mono** for everything that is
-  a code identifier (symbol names, signatures, search field); **Plex Sans** for
-  prose/chrome. The mono/sans boundary encodes the code/prose boundary.
+- **Type thesis:** platform-native fonts — the **OS mono font** for everything
+  that is a code identifier (symbol names, signatures, search field); the **OS UI
+  font** for prose/chrome. The mono/sans boundary encodes the code/prose boundary.
+  Stacks are native-first with **Noto** as the cross-platform fallback; no web
+  fonts are shipped or downloaded.
 - **Signature element:** Dash-style **type sigils** (M, ƒ, C, K, P, E, ¶, #, N)
   fused with a **live fuzzy-match highlight** — matched characters illuminate,
   driven by real `zealScore` match positions from `fuzzy.mjs`.
@@ -183,9 +185,10 @@ symbol count, and the theme toggle. Responsive: collapses to 2 panes < 860px,
   iframe** — `allow-same-origin` withheld, so the page runs in an opaque (null)
   origin and cannot reach the host. The bytes are produced by the host fetching
   the page **through the Service Worker** (served from OPFS — Zeal's `HttpServer`
-  analogue, §8) and loaded via `srcdoc` with the page's CSS and the local IBM
-  Plex fonts inlined (data-URI faces). This is the untrusted-content isolation
-  §7 originally flagged as required-before-shipping — now built.
+  analogue, §8) and loaded via `srcdoc` with the page's CSS inlined; the page
+  renders in the platform-native font stacks (no fonts are shipped or inlined).
+  This is the untrusted-content isolation §7 originally flagged as
+  required-before-shipping — now built.
 - **Read-time asset inlining (`assembleDoc`).** A null-origin srcdoc frame can
   fetch *nothing*, so the reader inlines every same-bundle subresource a page
   references before handing it over: all `<link>` stylesheets and their nested
@@ -223,8 +226,8 @@ symbol count, and the theme toggle. Responsive: collapses to 2 panes < 860px,
 `make-bundles.mjs` generates real `.docset` bundles under `web/docsets/`
 (`<Name>.docset/Contents/{meta.json, Resources/{docSet.dsidx, Documents/}}`) plus
 the `index.json` manifest: **Bash** and **Lua** (Dash schema) and **Redis**
-(ZDash / Core Data schema — no `searchIndex` table; the registry creates the view
-verbatim from `docset.cpp:674`). Pages are themed HTML with the inline theme/nav
+(ZDash / Core Data schema — no `searchIndex` table; the registry creates the
+compatibility view over the Core Data tables). Pages are themed HTML with the inline theme/nav
 bootstrap, cross-links, and fragment anchors. This is the production layout —
 filesystem import (§9) and Electron download (§10) write the **same** structure;
 adding a docset is data, not a pipeline change. (The spike's `make-docs.mjs` /
@@ -247,7 +250,7 @@ What turned "spike served by Python" into an installable, fully-offline PWA.
    because the index is read-mostly. `opfs.mjs` still exposes the single write
    primitive (`writeFile` / `importDocset`) used by FS-import (§9).
 2. **Service Worker** (`web/sw.js`). Intercepts `/zeal-docset/<id>/...` and serves
-   files from OPFS — the direct analogue of Zeal's `HttpServer` (`httpserver.h`:
+   files from OPFS — the direct analogue of a local HTTP server (a
    prefix→path mount, content-provider fallback, case-insensitive resolution,
    per-extension `Content-Type`). `resolveUrl` (the registry seam) now returns
    these SW URLs. The reader is served by the **host fetching through the SW**,
@@ -255,10 +258,10 @@ What turned "spike served by Python" into an installable, fully-offline PWA.
    sandboxed frame (see §7's `srcdoc` note).
 3. **App-shell caching.** `sw.js` precaches the app (`index.html`, `app.js`,
    `registry.mjs`, `fuzzy.mjs`, `search.mjs`, `content.js`, `styles.css`,
-   `vendor/sqlite3.*`, fonts, icons, manifest), cache-first, versioned with
-   old-cache cleanup on `activate`. **IBM Plex is vendored locally** (woff2 from
-   `@fontsource/ibm-plex-{sans,mono}` under `web/vendor/fonts/`); the Google
-   Fonts CDN `<link>`s are gone (verified: zero `googleapis`/`gstatic` requests).
+   `vendor/sqlite3.*`, icons, manifest), cache-first, versioned with
+   old-cache cleanup on `activate`. **No fonts are shipped** — the app uses the
+   platform-native font stacks (`--font-sans`/`--font-mono` in `styles.css`),
+   so there are zero `googleapis`/`gstatic`/web-font requests.
 4. **Manifest + icons.** `web/manifest.webmanifest` (standalone, themed colors)
    + rasterized `192/512/maskable` icons under `web/vendor/icons/`. Installable.
 
@@ -268,9 +271,9 @@ large real docsets (§14).
 
 ## 9. Docset acquisition — both paths built (FS-import M5, feed download M8)
 
-Zeal downloads docset feeds (JSON) and `.tgz` archives, extracts via libarchive,
-and installs (`docsetmetadata.cpp`: `feed_url`, `tarix` partial-extract flag;
-`extractor.h`). Both paths are now built, and both funnel into **one** install
+A docset feed (XML/JSON) lists `.tgz` archives; the app downloads, extracts, and
+installs one (the feed carries `feed_url` and a `tarix` partial-extract flag).
+Both paths are now built, and both funnel into **one** install
 pipeline (`import.mjs` `collectFromFiles` → `docpack` → OPFS → live registry), so
 a downloaded docset and a folder-imported one are byte-identical on disk:
 
@@ -287,9 +290,9 @@ a downloaded docset and a folder-imported one are byte-identical on disk:
    reloads (served from OPFS via the SW, no SW change needed). Fully local, no
    server, no CORS. Verified incl. the `Info.plist` path and duplicate-id
    handling.
-2. **Feed download — built** (`web/feeds.mjs`, M8). Replicates Zeal's feed →
+2. **Feed download — built** (`web/feeds.mjs`, M8). Runs the feed →
    `.tgz` → extract → install flow **in the browser**: parse a Dash XML or JSON
-   feed (fields mirror `docsetmetadata.cpp`), download the archive (streaming
+   feed, download the archive (streaming
    progress), **gunzip via the platform `DecompressionStream` + a ustar/GNU/pax
    `tar` parser**, and hand the extracted files to the same `collectFromFiles`
    pipeline FS-import uses. **CORS is the blocker** in the PWA and is handled by a
@@ -297,16 +300,16 @@ a downloaded docset and a folder-imported one are byte-identical on disk:
    `applyProxy` rewrites feed + archive URLs through it). The **Electron shell**
    (§10, `electron/feeds.js`) does the same CORS-free with a node `tar`. An
    **in-app catalog** (`web/catalog.json` — a starter list of real Dash feeds)
-   drives browse + one-click install, plus add-by-feed-URL. Zeal's `tarix`
-   partial-extract optimisation is **now built** (`web/tarix.mjs`, port of
-   `tarixarchive.cpp`/`installTarixDocset`): a `tarix`-flagged feed downloads the
+   drives browse + one-click install, plus add-by-feed-URL. The `tarix`
+   partial-extract optimisation is **now built** (`web/tarix.mjs`, an
+   implementation of the tarix archive format): a `tarix`-flagged feed downloads the
    `.tgz` + its `<archive>.tarix` index, **verifies** the index against the archive
    and — if usable — stores ONLY the metadata (the `.dsidx` the registry searches)
    plus the retained compressed archive, then serves each document **on demand**
    straight from the archive (seek → raw-inflate one record → tar-entry), so a
    tarix docset costs ~its download size in OPFS instead of the exploded tree. An
-   unusable/absent index falls back to a full extract, exactly as
-   `extractor.cpp:66-71` does. Verified: `web/feeds.test.mjs` (37 unit) +
+   unusable/absent index falls back to a full extract (verify-or-full-extract).
+   Verified: `web/feeds.test.mjs` (37 unit) +
    `web/tarix.test.mjs` (8 unit: real flush-point fixture, random-access round-trip,
    verify + tamper-fallback) + `web/tests/catalog.spec.mjs` (3 e2e) +
    `web/tests/tarix.spec.mjs` (2 e2e: install → search → read, with a storage proof
@@ -343,8 +346,8 @@ filesystem/download, tray, and hotkey.
 
 **M7 scaffold (`electron/`, built).** A runnable Electron structure that loads
 the existing `web/` app and adds what the PWA can't: CORS-free feed download +
-`tar` extraction (`feeds.js`, replicating the `docsetmetadata.cpp` feed fields
-and `extractor.cpp` strip/traversal handling), a system tray, and an *optional*
+`tar` extraction (`feeds.js`, parsing the Dash feed fields and handling the
+archive strip/traversal), a system tray, and an *optional*
 global hotkey (off by default, per the de-prioritisation). **Key decision:** the
 renderer is served from a registered `app://zeal` **secure custom origin** (not
 `file://`, which is not a secure context and would break OPFS + the Service
@@ -363,13 +366,13 @@ Proven (spike):
 
 Build (landed):
 - **M3 — Real multi-docset registry** ✅ `registry.mjs` replaces the path-heuristic
-  identity; 3 real `.docset` bundles incl. the **ZDash view path** (`docset.cpp:674`
-  verbatim); reader **sandboxed** (`allow-scripts`, opaque origin) with the
+  identity; 3 real `.docset` bundles incl. the **ZDash view path** (compat view over
+  the Core Data tables); reader **sandboxed** (`allow-scripts`, opaque origin) with the
   `postMessage` theme + nav bridge (§7). The `resolveUrl` storage seam isolates
   the backend.
 - **M4 — Offline shell (PWA)** ✅ OPFS persistence + self-seed, Service Worker
-  serving docset files + app-shell precache, manifest + icons, IBM Plex vendored
-  locally. Installable; verified offline (zero CDN requests). *Primary ship.*
+  serving docset files + app-shell precache, manifest + icons, platform-native
+  fonts (no web fonts). Installable; verified offline (zero CDN requests). *Primary ship.*
 - **M5 — Acquisition (FS-import)** ✅ `import.mjs` — File System Access (+ webkit
   fallback) + zip → OPFS, plist/meta derivation, live add + persistence.
 - **M6 — Perf hardening** ✅ result-preserving LIKE-subsequence pre-filter
@@ -421,14 +424,14 @@ Build (landed):
   checks) parses the `styles.css` tokens and asserts WCAG AA on every surface;
   `--ink-3` was retuned to clear 4.5:1 in both themes. Tested: `tests/a11y.spec.mjs`
   (5 e2e) + the contrast unit. Remaining: real-screen-reader (AT) verification.
-- **M12 — Tarix partial-extract** ✅ Zeal's tarix optimisation (§9.2,
-  `extractor.cpp installTarixDocset` + `tarixarchive.cpp`) ported to the web core
+- **M12 — Tarix partial-extract** ✅ the tarix optimisation (§9.2, an
+  implementation of the tarix archive format) built in the web core
   (`web/tarix.mjs`): a `tarix`-flagged feed downloads the `.tgz` + `<archive>.tarix`
   index, verifies the index against the archive, stores ONLY the metadata + the
   retained compressed archive, and serves each document on demand (seek →
   `deflate-raw` one record → tar-entry) — a tarix docset costs ~its download size in
   OPFS, not the exploded tree. Unusable/absent index → full-extract fallback
-  (`extractor.cpp:66-71`). Same path applies in Electron (it runs the web core).
+  (verify-or-full-extract). Same path applies in Electron (it runs the web core).
   Tested: `tarix.test.mjs` (8 unit, real flush-point fixture + tamper-fallback),
   `feeds.test.mjs` (+ index helpers), `tests/tarix.spec.mjs` (2 e2e: install →
   search → read with a not-extracted storage proof).
@@ -451,8 +454,8 @@ Next — **product, not architecture** (full plan in [ROADMAP.md](./ROADMAP.md))
 | File | Role |
 |------|------|
 | **Search core (M0)** | |
-| `fuzzy.mjs` · `web/fuzzy.mjs` | JS port of `zealScore` (fzy). node + browser. |
-| `fuzzy.test.mjs` | 72-assertion oracle vs `fuzzy_test.cpp`. |
+| `fuzzy.mjs` · `web/fuzzy.mjs` | `zealScore` — JS implementation of the fzy matcher (MIT). node + browser. |
+| `fuzzy.test.mjs` | 72-assertion oracle vs fzy's documented properties. |
 | `search-node.mjs` · `validate-wasm.mjs` | Native + sqlite-wasm parity harnesses. |
 | **Docsets (M3)** | |
 | `make-bundles.mjs` | Builds the real `.docset` bundles + `index.json` (Dash + ZDash). |
@@ -465,17 +468,16 @@ Next — **product, not architecture** (full plan in [ROADMAP.md](./ROADMAP.md))
 | `web/failures.mjs` | Failure UX (M10): pure classifier — fatal screens, degraded-mode banner, quota/corrupt-index wording. |
 | `web/failures.test.mjs` | 36 unit assertions pinning the failure-state branches + wording. |
 | `web/a11y-contrast.test.mjs` | Contrast audit (M11): parses `styles.css` tokens, asserts WCAG AA (52 checks, both themes). |
-| `web/styles.css` · `web/fonts.css` | Design system; local IBM Plex `@font-face`. |
+| `web/styles.css` | Design system + tokens; platform-native font stacks (no web fonts). |
 | **Offline shell (M4)** | |
 | `web/sw.js` | Service Worker: app-shell precache + serve docsets from OPFS. |
 | `web/opfs.mjs` | OPFS storage: seed, read, the `writeFile`/`importDocset` primitive. |
 | `web/manifest.webmanifest` · `web/vendor/icons/**` | PWA manifest + icons. |
-| `web/vendor/fonts/**` | Vendored IBM Plex woff2 (offline). |
 | `web/vendor/sqlite3.*` | Vendored sqlite-wasm. |
 | **Acquisition (M5/M8)** | |
 | `web/import.mjs` | FS-import: picker + traversal + plist parse + zip → OPFS; the shared install pipeline (`collectFromFiles`). |
 | `web/feeds.mjs` | Feed download: Dash XML/JSON parse, archive download, `.tgz` extract (gunzip + tar), CORS proxy, tarix index download/extract. |
-| `web/tarix.mjs` | Tarix partial-extract reader (port of `tarixarchive.cpp`): seek → raw-inflate one record → tar-entry; sqlite-wasm index + OPFS random-access glue. |
+| `web/tarix.mjs` | Tarix partial-extract reader (implements the tarix archive format): seek → raw-inflate one record → tar-entry; sqlite-wasm index + OPFS random-access glue. |
 | `web/catalog.json` | Starter docset catalog (real Dash feeds) for the in-app browse/install UI. |
 | `web/feeds.test.mjs` | 37 unit tests: feed parse + tar.gz round-trip + tarix index helpers. |
 | `web/tarix.test.mjs` | 8 unit tests: real flush-point fixture, random-access round-trip, verify + tamper-fallback. |

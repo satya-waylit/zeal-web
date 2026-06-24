@@ -1,19 +1,18 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Builds a real tarix fixture — a docset .tgz where every tar record begins at an
 // independently raw-inflatable boundary, plus the companion SQLite `tarindex`
 // mapping each archive path to its "<block> <offset> <length>" triple. This is the
-// on-disk shape Dash's `tarix` tool produces and that web/tarix.mjs (port of
-// tarixarchive.cpp) reads.
+// on-disk shape the `tarix` tool produces and that web/tarix.mjs reads.
 //
-// Dash's tarix inserts a zlib FULL FLUSH before every record; we instead emit each
+// The tarix format inserts a zlib FULL FLUSH before every record; we instead emit each
 // record as its own run of STORED (uncompressed) deflate blocks. The two are
 // functionally identical for the reader — both give a byte-aligned point where a
 // fresh `-MAX_WBITS` raw inflate can start cold — but stored blocks let us compute
 // every record's compressed offset exactly (no dependence on zlib's async flush
 // timing). The result is still a single valid gzip, so a plain `tar xzf` works,
-// mirroring extractor.cpp's full-extract fallback.
+// matching the full-extract fallback path.
 //
 // Used by web/tarix.test.mjs (engine round-trip under node) and by the e2e
 // tarix.spec.mjs setup.

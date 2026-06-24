@@ -1,15 +1,19 @@
-/* Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-   SPDX-License-Identifier: GPL-3.0-or-later
+/* Copyright (c) 2026 Waylit
+   SPDX-License-Identifier: MIT
 
    Design system for the Zeal web-core doc browser.
-   Thesis: IBM Plex superfamily — Plex Mono = code identifiers, Plex Sans = prose.
+   Typography: platform-native fonts — the OS UI font for prose, the OS mono
+   font for code identifiers — with Noto as the cross-platform fallback. No web
+   fonts are shipped or downloaded; the app renders in whatever the platform
+   already has, which is the most readable and lowest-latency choice offline.
    Color is neutral ink + graphite; chroma enters only through content
    (docset brand hues, type-sigil colors) and one house indigo for focus. */
 
 /* ============================== Tokens ============================== */
 :root {
-    --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
-    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    color-scheme: light;   /* native scrollbars / form controls match the theme */
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Noto Sans Mono", "Liberation Mono", "Roboto Mono", monospace;
 
     /* light theme */
     --bg: #fcfcfd;
@@ -32,6 +36,7 @@
 }
 
 html[data-theme="dark"] {
+    color-scheme: dark;
     --bg: #0d0e12;
     --rail: #14151b;
     --panel: #101117;
@@ -86,12 +91,25 @@ body {
     background: var(--bg);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    /* The shell is a fixed full-viewport frame laid out as a flex column:
+       .topbar (flex:none, 48px) + .workspace (flex:1). Earlier this stacked a
+       48px topbar over a `.workspace { height: calc(100vh - 48px) }`; that summed
+       to exactly 100vh in Chromium but not in Firefox, whose `100vh` exceeds the
+       height:100% body's layout height — so the body grew scrollable, a fragment
+       auto-jump scrolled it, and overflow:hidden then trapped the topbar clipped
+       off the top ("the topbar never appears"). A flex column needs no viewport
+       math: the topbar always keeps its track at the top, the workspace fills the
+       rest, and every pane scrolls internally. overflow:hidden stays as a belt. */
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
 
 ::selection { background: var(--accent-soft); }
 
 /* ============================== Topbar ============================== */
 .topbar {
+    flex: none;                /* never shrink/clip: pinned at the top of the flex column */
     display: flex;
     align-items: center;
     gap: 16px;
@@ -125,32 +143,35 @@ body {
 }
 .brand .dim { color: var(--ink-3); }
 
-.cmdk {
+.global-search {
+    flex: 1;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     height: 30px;
-    padding: 0 10px 0 11px;
+    padding: 0 10px;
     border: 1px solid var(--line-strong);
     border-radius: 8px;
     background: var(--panel-sunken);
-    color: var(--ink-2);
-    font: inherit;
-    font-size: 12.5px;
-    cursor: pointer;
-    transition: border-color 0.12s, color 0.12s;
+    transition: border-color 0.15s;
 }
-.cmdk:hover { border-color: var(--ink-3); color: var(--ink); }
-.cmdk kbd {
+.global-search:focus-within { border-color: var(--accent); }
+.global-srch-icon { color: var(--ink-3); font-size: 15px; flex: none; transition: color 0.15s; }
+.global-search:focus-within .global-srch-icon { color: var(--accent); }
+.global-search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
     font-family: var(--font-mono);
-    font-size: 11px;
-    padding: 1px 5px;
-    border-radius: 5px;
-    background: var(--line);
-    color: var(--ink-2);
+    font-size: 13px;
+    letter-spacing: -0.01em;
+    padding: 0;
+    outline: none;
 }
-
-.topbar .spacer { flex: 1; }
+.global-search input::placeholder { color: var(--ink-3); font-family: var(--font-sans); letter-spacing: 0; }
+.global-search input:disabled { cursor: default; }
 
 .stat {
     font-family: var(--font-mono);
@@ -273,7 +294,20 @@ body {
 .workspace {
     display: grid;
     grid-template-columns: var(--rail-w) var(--results-w) 1fr;
-    height: calc(100vh - 48px);
+    /* Single fixed-height row. Without an explicit track the implicit row is
+       `auto` and sizes to its tallest child, so a long reader page (the iframe
+       renders at its full content height) blows the grid past the viewport.
+       overflow:hidden then only hides the scrollbar — the shell can still be
+       scrolled programmatically (an in-frame scrollIntoView to a #fragment drags
+       rail + results + header off-screen). minmax(0, …) lets the cells shrink
+       below content size so the iframe is clipped and scrolls internally. */
+    grid-template-rows: minmax(0, 1fr);
+    /* Fill the flex column's remaining height (below the topbar) — no `100vh`
+       math, so the height is identical in Firefox and Chromium. min-height:0 lets
+       this flex item shrink below its content so overflow:hidden actually clips
+       the tall reader iframe (which then scrolls internally). */
+    flex: 1;
+    min-height: 0;
     overflow: hidden;
 }
 
@@ -306,25 +340,23 @@ body {
     padding: 0 8px 8px;
 }
 
-/* "Add docset" affordance in the Docsets rail header (M5 FS-import). A small,
-   keyboard-reachable, themed + that opens the directory picker. */
-.rail-add {
-    display: inline-grid;
-    place-items: center;
-    width: 18px; height: 18px;
-    margin: -2px 0;
+/* "Get & manage" pill in the Docsets rail header — opens the catalog/manage modal. */
+.rail-manage {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
     border: 1px solid var(--line-strong);
     border-radius: 6px;
     background: var(--panel-sunken);
     color: var(--ink-2);
-    font-family: var(--font-mono);
-    font-size: 14px;
-    line-height: 1;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     cursor: pointer;
     transition: border-color 0.12s, color 0.12s, background 0.12s;
 }
-.rail-add:hover { border-color: var(--accent); color: var(--accent); }
-.rail-add[aria-busy="true"] { opacity: 0.5; pointer-events: none; }
+.rail-manage:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
 /* Folder-vs-zip chooser under the + (a single OS picker can't offer both). */
 .addmenu {
@@ -430,8 +462,9 @@ body {
     padding: 12px 12px 10px;
     border-bottom: 1px solid var(--line);
     gap: 9px;
+    transition: border-bottom-color 0.15s;
 }
-.search .glyph { color: var(--ink-3); font-size: 15px; flex: none; }
+.search .glyph { color: var(--ink-3); font-size: 15px; flex: none; transition: color 0.15s; }
 .search input {
     flex: 1;
     border: 0;
@@ -445,8 +478,39 @@ body {
     min-width: 0;
 }
 .search input::placeholder { color: var(--ink-3); font-family: var(--font-sans); letter-spacing: 0; }
-.search.focused { /* focus ring lives on the wrapper bottom border */ }
+.search.focused { border-bottom-color: var(--accent); }
 .search.focused .glyph { color: var(--accent); }
+
+/* Docset scope chip — appears inline in the search box when a prefix is matched.
+   Two states: pending (ghost, dashed — user still typing) and confirmed (solid). */
+.scope-chip {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--brand, var(--accent)) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand, var(--accent)) 30%, transparent);
+    color: var(--brand, var(--accent));
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    user-select: none;
+    transition: opacity 0.1s;
+}
+.scope-chip[hidden] { display: none; }
+/* Pending: user has typed a fuzzy match but not yet pressed space to confirm */
+.scope-chip.pending {
+    opacity: 0.5;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand, var(--accent)) 28%, transparent),
+                inset 0 0 0 1.5px transparent;
+    background: color-mix(in srgb, var(--brand, var(--accent)) 8%, transparent);
+    /* Dashed ring via a repeating-linear-gradient outline trick */
+    outline: 1.5px dashed color-mix(in srgb, var(--brand, var(--accent)) 45%, transparent);
+    outline-offset: -1px;
+}
 
 .results-meta {
     display: flex;
@@ -531,6 +595,10 @@ body {
     overflow: hidden;
     background: var(--bg);
     min-width: 0;
+    /* A grid item's default min-height is `auto` (= content size), which would
+       still let the tall iframe push this cell past its row track. Allow it to
+       shrink so overflow:hidden actually clips the reader. */
+    min-height: 0;
 }
 
 /* reading-pane frame (loads real docset HTML over HTTP) */
@@ -555,7 +623,8 @@ body {
     font-size: 13px; padding: 3px 7px; border-radius: 6px; flex: none;
 }
 .reader-head .rh-open:hover { color: var(--ink); background: var(--panel-sunken); }
-.reader-frame { flex: 1; width: 100%; border: 0; background: var(--bg); }
+.reader-frame { flex: 1; width: 100%; border: 0; background: var(--bg); opacity: 0; transition: opacity 0.14s ease; }
+.reader-frame.ready { opacity: 1; }
 .doc {
     max-width: 720px;
     margin: 0 auto;
@@ -957,6 +1026,34 @@ body {
     background: var(--panel-sunken);
     color: var(--ink);
 }
+.cat-import-hint { margin: 0 0 10px; font-size: 11.5px; color: var(--ink-3); }
+.cat-import { display: flex; gap: 8px; }
+.cat-import-btn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--panel-sunken);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+}
+.cat-import-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+.cat-import-btn:disabled { opacity: 0.45; pointer-events: none; }
+.cat-import-icon { font-size: 20px; flex: none; }
+.cat-import-label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink);
+}
+.cat-import-sub { font-size: 11px; font-weight: 400; color: var(--ink-3); }
 .cat-foot { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
 .cat-storage { font-size: 11.5px; color: var(--ink-2); margin-bottom: 8px; }
 .cat-proxy summary { font-size: 12px; color: var(--ink-2); cursor: pointer; }

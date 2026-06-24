@@ -19,10 +19,11 @@ web app; that's done, and it is now a built-out app. Read these in order of auth
 - **`README.md`** — quick tour and run instructions.
 - **`web/PERF.md`** — the search performance caveat and the planned custom-WASM fix.
 
-> **`zeal/`** is the **vendored upstream Zeal C++/Qt application** (GPL-3.0), kept as the reference
-> implementation, *not* part of this app's build. Its own `zeal/CLAUDE.md` documents it. Source files here cite
-> it by path+line (e.g. `docset.cpp:674`) as the spec they port from — keep those citations accurate when
-> changing ported logic.
+> **`zeal/`** is the **vendored upstream Zeal C++/Qt application** (GPL-3.0), kept locally as a behavioural
+> reference only — it is *not* part of this app's build, and **none of its code is copied or ported into the
+> app** (the app is MIT; see Conventions). Its own `zeal/CLAUDE.md` documents it. When you need to match a
+> behaviour, describe the **format/spec** it implements (Dash `.docset`, the feed format, tarix), not a
+> `zeal/*.cpp` line.
 
 ## Commands
 
@@ -30,7 +31,7 @@ web app; that's done, and it is now a built-out app. Read these in order of auth
 # Unit tests (no browser) — run these first; fast.
 npm run test:unit
 #   individually:
-node fuzzy.test.mjs            # 72/72 zealScore parity vs zeal/.../fuzzy_test.cpp
+node fuzzy.test.mjs            # 72/72 zealScore parity vs the fzy reference
 node web/docpack.test.mjs      # per-docset SQLite blob store
 node web/feeds.test.mjs        # feed parse + .tgz extract + tarix → install pipeline
 node --test web/tarix.test.mjs # tarix partial-extract engine (node:test runner)
@@ -75,14 +76,14 @@ nothing in `registry.mjs` or `app.js` should build a docset file URL directly.
 
 Layers (all in `web/`):
 
-- **Search core** — `fuzzy.mjs` (the `zealScore` fzy port, registered as a SQL UDF) + `@sqlite.org/sqlite-wasm`.
-  `search.mjs` adds a result-preserving `LIKE`-subsequence pre-filter that shrinks the row set before the
-  per-row UDF runs (cuts JS↔WASM boundary cost ~5–7×; see PERF.md). The exact query lives in `registry.mjs`
-  (`FUZZY_SQL`), ported verbatim from `docset.cpp:407`.
+- **Search core** — `fuzzy.mjs` (`zealScore`, a JS implementation of the **fzy** algorithm, MIT; registered
+  as a SQL UDF) + `@sqlite.org/sqlite-wasm`. `search.mjs` adds a result-preserving `LIKE`-subsequence
+  pre-filter that shrinks the row set before the per-row UDF runs (cuts JS↔WASM boundary cost ~5–7×; see
+  PERF.md). The fuzzy query (`FUZZY_SQL`) lives in `registry.mjs`, built over the `searchIndex` schema.
 - **Registry** — `registry.mjs`: discovers docsets from a manifest (`index.json`, never a browser FS scan),
   opens each `docSet.dsidx` in sqlite-wasm, registers the UDF per connection, **detects schema** (presence of
-  a `searchIndex` table ⇒ Dash, else ZDash), and for **ZDash** creates the `searchIndex` VIEW verbatim from
-  `docset.cpp:674` so the identical query runs over Apple Core Data tables. Runs the query per docset and
+  a `searchIndex` table ⇒ Dash, else ZDash), and for **ZDash** creates a compatibility `searchIndex` VIEW
+  over the Apple Core Data tables so the identical query runs over either schema. Runs the query per docset and
   **merges** results re-sorted by score. Identity (name, color, icon, schema) comes from each bundle's
   `meta.json` — never inferred from a symbol's path.
 - **Storage / serving** — `opfs.mjs` (persist bundles in OPFS), `docpack.mjs` (per-docset SQLite blob store),
@@ -92,8 +93,8 @@ Layers (all in `web/`):
   `.docset` folder or drop a zipped one via the File System API). Both produce a docpack written to OPFS.
 - **UI** — `index.html` + `app.js` (the bulk of the app) + `content.js` + `styles.css`. Three-pane,
   keyboard-driven: rail (docsets + type facets), results (fuzzy-highlighted, Dash type sigils), reader (the
-  docset's **real HTML** in a sandboxed iframe, with a theme/nav bridge). IBM Plex superfamily, light/dark
-  following the OS — fonts and sqlite-wasm are **vendored** under `web/vendor/`, no CDN.
+  docset's **real HTML** in a sandboxed iframe, with a theme/nav bridge). Platform-native font stacks (no
+  web fonts), light/dark following the OS — sqlite-wasm is **vendored** under `web/vendor/`, no CDN.
 - **Failure states** — `failures.mjs` classifies degraded / fatal / quota / corrupt-index conditions.
 
 ### Two schema shapes (don't break either)
@@ -111,8 +112,11 @@ aren't CORS-enabled) and needs a CORS proxy configured in-app; Electron fetches 
 
 ## Conventions
 
-- Files carry the upstream Zeal **GPL-3.0** header and copyright. Preserve it on ported files.
+- The project is **MIT-licensed** (`LICENSE`); source files carry the
+  `// Copyright (c) 2026 Waylit` + `// SPDX-License-Identifier: MIT` header. Put it on new files.
+  Third-party credits live in `THIRD-PARTY-NOTICES.md` (notably **fzy**, MIT, the origin of `zealScore`).
+- Do **not** copy code or comments from the vendored GPL `zeal/` tree into the app. The search core,
+  query, ZDash view, and tarix reader are implemented from the **fzy algorithm** and the public
+  **Dash `.docset` / feed / tarix formats**, not ported from Zeal's C++. Cite formats/specs, not `*.cpp:NNN`.
 - Module style is ESM (`.mjs` for Node-run modules and tests; `package.json` is `"type": "module"`).
 - Tests are plain `node`-run scripts (assert-based) except `tarix.test.mjs`, which uses the `node:test` runner.
-- When you change ported logic, keep the `docset.cpp:NNN` / `SPEC §N` citations in comments correct — they are
-  load-bearing documentation, not decoration.

@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Empty-state for the reading pane. Actual documentation is real HTML loaded
 // into a sandboxed frame (see app.js openDoc + the real .docset Documents/

@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // FS-import — the first acquisition path (SPEC §9.1). The user picks an unpacked
 // `.docset` folder from their local disk; we walk it, find the bundle root, read

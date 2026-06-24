@@ -1,5 +1,5 @@
-<!-- Copyright (C) Oleg Shparber, et al. <https://zealdocs.org> -->
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (c) 2026 Waylit -->
+<!-- SPDX-License-Identifier: MIT -->
 
 # M6 — Search performance hardening
 
@@ -28,10 +28,9 @@ once per row, is the tax** the table in SPEC §5 measures.
 
 If `zealScore` is compiled **into** the WASM binary as a C function, SQLite calls
 it as an in-module C call — no JS VM, no cross-boundary marshalling — at native
-WASM speed. The fuzzy DP in `fuzzy.cpp` is already plain C++ with no Qt runtime
-dependency in the hot path (it uses `QString`/`QChar` only for UTF-16 units and
-case folding, trivially replaceable with `char16_t` + a small fold table — see
-the JS port `fuzzy.mjs`, which already does exactly this).
+WASM speed. The fzy DP is small, dependency-free C (see fzy's `match.c`, MIT);
+the only platform concern is case folding over UTF-16 units, handled with
+`char16_t` + a small fold table — exactly what `fuzzy.mjs` already does.
 
 ---
 
@@ -54,15 +53,15 @@ Pin the same version the app vendors — currently `3.53.0` (see `package.json`'
 `@sqlite.org/sqlite-wasm`). Building requires the **Emscripten SDK** (`emcc` on
 `PATH`) and **GNU make** (`gmake`/`make`).
 
-**2. Port `fuzzy.cpp` to a C extension** — `ext/wasm/zeal_fuzzy.c`:
+**2. Implement `zealScore` (the fzy matcher) as a C extension** — `ext/wasm/zeal_fuzzy.c`:
 
 ```c
 #include "sqlite3ext.h"
 SQLITE_EXTENSION_INIT1
 
-/* Port of Zeal::Util::Fuzzy::scoreFunction (fuzzy.cpp). Operates on UTF-16
- * code units to match QString / the JS port exactly (fuzzy.mjs). Returns the
- * fzy DP score, or -inf when hasMatch() fails, mirroring fuzzy.cpp:87. */
+/* C implementation of zealScore — the fzy matcher (MIT), matching fuzzy.mjs.
+ * Operates on UTF-16 code units. Returns the fzy DP score, or -inf when
+ * hasMatch() fails. */
 static double zeal_score(const char16_t *needle, const char16_t *haystack);
 
 static void zealScoreFunc(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
@@ -148,7 +147,7 @@ every connection. No query changes; `WHERE score > 0` still works.
 | **Effort** | done; pure JS, no toolchain | C port + emcc/Docker build, pinned to SQLite version |
 | **Maintenance** | tracks stock `@sqlite.org/sqlite-wasm` upgrades for free | re-port + re-build on every SQLite bump; second source of truth for `zealScore` (must stay bit-identical to `fuzzy.mjs`) |
 | **Speedup shape** | great when the query is selective (few candidates); **degrades to ~stock** on very short / low-selectivity queries that admit most rows | uniform: every row gets native scoring regardless of selectivity |
-| **Correctness risk** | proven byte-identical (it only narrows the row set; `WHERE score > 0` still gates) | a *second* implementation of the matcher → divergence risk; needs its own `fuzzy_test.cpp`-style oracle |
+| **Correctness risk** | proven byte-identical (it only narrows the row set; `WHERE score > 0` still gates) | a *second* implementation of the matcher → divergence risk; needs its own parity oracle (the fzy property tests) |
 | **Bundle** | nothing extra | a self-built WASM artifact to host and trust |
 
 The two are **complementary**, not exclusive: the pre-filter narrows the row set

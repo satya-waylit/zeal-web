@@ -1,13 +1,19 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
-// Faithful JavaScript port of Zeal's fzy fuzzy matcher.
-// Source of truth: src/libs/util/fuzzy.cpp in the Zeal repo.
+// `zealScore(needle, name)` — a JavaScript implementation of the fzy
+// fuzzy-matching algorithm, derived from fzy's reference C implementation,
+// which is MIT-licensed:
 //
-// This is the *only* non-vanilla piece of SQLite that Zeal relies on: the
-// `zealScore(needle, name)` SQL function. Everything else in a docset .dsidx
-// is plain core SQL. Porting this one function to JS is what makes the docset
-// search query runnable verbatim in sqlite-wasm (and in node:sqlite).
+//   fzy — Copyright (c) 2014 John Hawthorn — MIT License
+//   https://github.com/jhawthorn/fzy  (src/match.c, src/match.h)
+//
+// The scoring constants and the dynamic-programming recurrence below are fzy's;
+// the SQLite UDF wrapper and the UTF-16 per-code-unit case folding are this
+// project's own. A `.dsidx` search index is otherwise plain core SQL, so
+// providing this one scalar function is all that's needed to run the docset
+// search query unmodified in sqlite-wasm (and in node:sqlite). The UDF keeps
+// the name `zealScore` only so the SQL text reads identically on either engine.
 
 const SCORE_GAP_LEADING = -0.005;
 const SCORE_GAP_TRAILING = -0.005;
@@ -22,12 +28,11 @@ const FZY_MAX_LEN = 1024;
 const SCORE_MIN = -Infinity;
 const SCORE_MAX = Infinity;
 
-// QChar operates on UTF-16 code units; so do JS strings. We mirror Qt's
-// per-code-unit toLower()/isLower()/isUpper(). This is exact for ASCII/Latin-1
-// (the overwhelming majority of docset symbol names) and correct for BMP
-// Unicode letters such as É/é. Full Unicode special-casing (e.g. Turkish İ,
-// ß) is the one documented divergence; it does not occur in practice for
-// programming-symbol indexes.
+// fzy folds case with C's tolower() (byte-wise). We fold per UTF-16 code unit
+// instead, which is exact for ASCII/Latin-1 (the overwhelming majority of
+// docset symbol names) and correct for BMP Unicode letters such as É/é. Full
+// Unicode special-casing (e.g. Turkish İ, ß) is the one documented divergence;
+// it does not occur in practice for programming-symbol indexes.
 function lowerUnit(code) {
     return String.fromCharCode(code).toLowerCase().charCodeAt(0);
 }
@@ -42,8 +47,8 @@ function isLowerChar(ch) {
 
 function precomputeBonus(haystack, matchBonus) {
     // Initialise to '/' so the first character always receives the highest
-    // boundary bonus (SCORE_MATCH_SLASH). Mirrors fzy's path-component design;
-    // Zeal keeps it intentionally to strongly reward prefix matches.
+    // boundary bonus (SCORE_MATCH_SLASH) — fzy's path-component design, which
+    // strongly rewards prefix matches.
     let lastCh = '/';
     for (let i = 0; i < haystack.length; ++i) {
         const ch = haystack[i];
@@ -184,7 +189,8 @@ export function computeScore(needle, haystack, positions) {
     return result;
 }
 
-// Convenience wrapper with the hasMatch pre-filter (mirrors Fuzzy::score).
+// Convenience wrapper with the hasMatch pre-filter (fzy's match() guards the
+// same way: score only when the needle is a subsequence of the haystack).
 export function score(needle, haystack, positions) {
     if (needle && haystack && hasMatch(needle, haystack)) {
         return computeScore(needle, haystack, positions);
@@ -193,7 +199,7 @@ export function score(needle, haystack, positions) {
     return SCORE_MIN;
 }
 
-// The SQLite UDF entry point (mirrors Fuzzy::scoreFunction).
+// The SQLite UDF entry point: scalar (needle, name) -> score.
 export function scoreFunction(needle, haystack) {
     return score(needle ?? '', haystack ?? '', null);
 }

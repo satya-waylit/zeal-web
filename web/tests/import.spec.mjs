@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // FS-import (SPEC §9.1), the headline integration flow: drop a zipped .docset in,
 // and it travels the WHOLE pipeline — parseZip → collectFromFiles (bundle-root

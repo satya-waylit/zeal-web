@@ -1,12 +1,12 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
-// The core of the spike: open a real Zeal .dsidx with node:sqlite (which IS
+// The core of the spike: open a real Dash `.dsidx` with node:sqlite (which IS
 // SQLite — the same C library that sqlite-wasm compiles to WASM), register
-// `zealScore` as a user-defined function, and run Zeal's EXACT search query.
+// `zealScore` as a user-defined function, and run the fuzzy search query.
 //
-// This proves the whole search path ports with zero schema/query changes; the
-// only ported code is the one UDF (fuzzy.mjs).
+// This proves the whole search path runs with zero schema/query changes; the
+// only custom code is the one UDF (fuzzy.mjs).
 //
 //   Usage: node search-node.mjs <query>   (default query: "arrmap")
 
@@ -18,14 +18,13 @@ import { scoreFunction } from './fuzzy.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const db = new DatabaseSync(join(here, 'docset.dsidx'), { readOnly: true });
 
-// === The one piece of "porting": register zealScore as a SQL function. ===
-// In Zeal this is sqlite3_create_function(...,"zealScore",...) (docset.cpp:146).
-// In sqlite-wasm it's db.createFunction(...). Here it's db.function(...).
-// Same idea everywhere: a scalar UDF returning a double.
+// === The one piece of custom code: register zealScore as a SQL function. ===
+// A scalar UDF returning a double. In sqlite-wasm it's db.createFunction(...);
+// here (node:sqlite) it's db.function(...). Same idea on either engine.
 db.function('zealScore', { deterministic: true }, (needle, name) =>
     scoreFunction(needle, name));
 
-// === Zeal's EXACT fuzzy query (docset.cpp:407). ===
+// === The fuzzy search query. ===
 // Note `WHERE score > 0` references the SELECT alias `score` — a SQLite
 // extension (alias visible in WHERE). sqlite-wasm is real SQLite, so it
 // supports this identically.
@@ -36,7 +35,7 @@ const FUZZY_SQL =
       ORDER BY score DESC
       LIMIT 1000`;
 
-// Zeal's non-fuzzy fallback for short queries (docset.cpp:412).
+// The non-fuzzy fallback for short queries (plain LIKE, shortest name first).
 const LIKE_SQL =
     `SELECT name, type, path, fragment, -length(name) AS score
        FROM searchIndex
@@ -44,7 +43,7 @@ const LIKE_SQL =
       ORDER BY score DESC
       LIMIT 1000`;
 
-// Zeal's per-type counts (docset.cpp:565).
+// Per-type counts (for the rail facets).
 const COUNT_SQL = `SELECT type, COUNT(*) AS c FROM searchIndex GROUP BY type ORDER BY c DESC`;
 
 function bench(label, fn) {

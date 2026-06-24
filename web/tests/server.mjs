@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Zero-dependency static file server for the Playwright integration suite — the
 // test-time stand-in for the Caddyfile. It serves web/ with the two headers the

@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Catalog + lifecycle (SPEC §9.2): download a docset from a feed and manage
 // installed ones (update / remove). The feed + archive hosts are stubbed with

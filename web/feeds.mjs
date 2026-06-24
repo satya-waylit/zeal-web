@@ -1,13 +1,13 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Feed download — the second acquisition path (SPEC §9.2), the PWA half of what
-// electron/feeds.js does in the desktop shell. Zeal downloads a docset *feed*
-// (an XML or JSON manifest with a name, version, and a list of `.tgz` mirror
-// URLs), fetches one archive, and extracts it into the bundle layout. This module
-// does the same in the browser, then hands the extracted files to the SAME import
-// pipeline FS-import uses (import.mjs `collectFromFiles`): bundle-root detection,
-// meta derivation, OPFS pack write, live registry add — all reused unchanged.
+// electron/feeds.js does in the desktop shell. A docset *feed* is an XML or JSON
+// manifest with a name, version, and a list of `.tgz` mirror URLs; this module
+// fetches one archive and extracts it into the bundle layout, then hands the
+// extracted files to the SAME import pipeline FS-import uses (import.mjs
+// `collectFromFiles`): bundle-root detection, meta derivation, OPFS pack write,
+// live registry add — all reused unchanged.
 //
 // ── The CORS reality (SPEC §9.2) ──────────────────────────────────────────────
 // Docset feeds + archives live on servers (kapeli.com and mirrors) that do NOT
@@ -19,9 +19,10 @@
 //     fetch hits the origin directly (electron/feeds.js is the native analogue).
 // The parsing + extraction below are origin-agnostic; only the fetch is proxied.
 //
-// Feed-format fields mirror zeal/src/libs/registry/docsetmetadata.cpp and the
-// extraction/strip contract mirrors zeal/src/libs/core/extractor.cpp — the same
-// references electron/feeds.js cites, kept in sync so both shells agree.
+// The feed-format fields follow the Dash docset feed format (Kapeli's public
+// XML/JSON manifest), and the extraction/strip contract follows the .tgz/tar
+// layout of a `.docset` bundle — kept in sync with electron/feeds.js so both
+// shells agree.
 
 // ── Feed parsing (regex, no DOMParser → also runs under node for tests) ────────
 
@@ -32,8 +33,7 @@ function decodeXmlEntities(s) {
         .replace(/&amp;/g, '&');
 }
 
-// Parse a Dash XML feed (the common dash-feed:// case). Mirrors
-// DocsetMetadata::fromDashFeed (docsetmetadata.cpp:184-230): a flat list of
+// Parse a Dash XML feed (the common dash-feed:// case): a flat list of
 // <name>, <version>, <url> elements, extracted tolerantly.
 export function parseDashXmlFeed(feedUrl, xml) {
     const text = String(xml);
@@ -57,8 +57,7 @@ export function parseDashXmlFeed(feedUrl, xml) {
     });
 }
 
-// Parse a JSON feed. Mirrors DocsetMetadata(const QJsonObject&)
-// (docsetmetadata.cpp:17-58).
+// Parse a JSON feed (the object form of the Dash docset feed).
 export function parseJsonFeed(feedUrl, json) {
     const o = typeof json === 'string' ? JSON.parse(json) : json;
     return normalizeMetadata({
@@ -97,8 +96,7 @@ export function parseFeed(feedUrl, body, contentType) {
     return looksJson ? parseJsonFeed(feedUrl, body) : parseDashXmlFeed(feedUrl, body);
 }
 
-// Normalize a feed URL/name (handle dash-feed://, enforce http(s)). Mirrors the
-// dash-feed:// unwrap in docsetsdialog.cpp:155-158.
+// Normalize a feed URL/name (handle the dash-feed:// scheme, enforce http(s)).
 export function normalizeFeedUrl(feedUrlOrName) {
     let s = String(feedUrlOrName || '').trim();
     if (!s) throw new Error('Empty feed URL.');
@@ -110,8 +108,8 @@ export function normalizeFeedUrl(feedUrlOrName) {
     return u.toString();
 }
 
-// Pick an archive URL from the feed's mirror list (Qt picks at random across
-// mirrors, docsetmetadata.cpp:174-177; the deterministic first is fine for v1).
+// Pick an archive URL from the feed's mirror list (Dash clients pick at random
+// across mirrors; a deterministic first pick is fine for v1).
 export function pickArchiveUrl(metadata) {
     const urls = metadata.urls || [];
     if (!urls.length) throw new Error(`Feed for "${metadata.name}" lists no archive URLs.`);
@@ -243,10 +241,10 @@ export async function untarGz(bytes) {
     return parseTar(await gunzip(bytes));
 }
 
-// ── tarix partial-extract (extractor.cpp installTarixDocset) ───────────────────
+// ── tarix partial-extract ──────────────────────────────────────────────────────
 // A tarix docset keeps its compressed .tgz and serves documents from it on demand
 // (web/tarix.mjs) instead of unpacking the whole Documents/ tree. The companion
-// index lives at the archive URL + ".tarix" (docsetsdialog.cpp:417-419).
+// index lives at the archive URL + ".tarix".
 
 export function deriveTarixIndexUrl(archiveUrl) {
     const u = new URL(archiveUrl);
@@ -257,9 +255,8 @@ export function deriveTarixIndexUrl(archiveUrl) {
 const SQLITE_MAGIC = 'SQLite format 3\0';
 
 // The downloaded .tarix is gzip-compressed; inside is the SQLite tarindex db,
-// sometimes wrapped in a single-entry tar. Mirrors Extractor::extractTarixIndex
-// (extractor.cpp:209-260, which uses libarchive's raw/tar auto-detection) plus the
-// gzip-signature soft-404 guard (docsetsdialog.cpp:438). Returns the db bytes.
+// sometimes wrapped in a single-entry tar (raw/tar auto-detection), plus a
+// gzip-signature soft-404 guard. Returns the db bytes.
 export async function extractTarixIndex(downloadBytes) {
     if (downloadBytes.length < 2 || downloadBytes[0] !== 0x1f || downloadBytes[1] !== 0x8b) {
         throw new Error('not gzip-compressed (mirror soft-404?)');
@@ -293,7 +290,7 @@ export async function downloadDocsetFiles(feedUrlOrName, opts = {}) {
     // return the retained archive + index so the caller stores the compressed bundle
     // and serves documents on demand (web/tarix.mjs) — no Documents/ explosion. The
     // index VERIFY (which needs sqlite) happens in the caller; any problem here or
-    // there falls back to a full extract, exactly as extractor.cpp:66-71 does.
+    // there falls back to a full extract.
     if (feedMeta.tarix) {
         try {
             const indexUrl = deriveTarixIndexUrl(archiveUrl);

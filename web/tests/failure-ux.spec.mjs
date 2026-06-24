@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Failure UX (ROADMAP P1 "graceful degradation"). The classification logic is
 // unit-tested in failures.test.mjs; this proves the WIRING end-to-end: when the

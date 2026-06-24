@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Builds REAL Dash docset bundles under web/docsets/, deterministically. This
 // replaces the spike's single synthetic docset.dsidx + path-heuristic identity:
@@ -11,8 +11,8 @@
 //   Lua   (Dash schema)  — same
 //   Redis (ZDash schema) — normalized Core Data tables (ztoken/.../ztokentype),
 //                          NO searchIndex table. The registry builds the
-//                          `searchIndex` VIEW over these at load time exactly
-//                          like docset.cpp:674 — this is the M3 key risk retired.
+//                          `searchIndex` VIEW over these at load time — this is
+//                          the M3 key risk retired.
 //
 // Bundle layout (real Dash):
 //   web/docsets/<Name>.docset/Contents/
@@ -149,7 +149,7 @@ function page(ds, sym, siblings) {
 // Per-bundle stylesheet (same design tokens as make-docs.mjs's _doc.css).
 const DOC_CSS = `/* Generated docset page styles. Theme set via [data-theme] (pre-paint + postMessage). */
 :root{
-  --font-sans:"IBM Plex Sans",system-ui,sans-serif;--font-mono:"IBM Plex Mono",ui-monospace,monospace;
+  --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",Ubuntu,Cantarell,"Helvetica Neue",Arial,sans-serif;--font-mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Noto Sans Mono","Liberation Mono","Roboto Mono",monospace;
   --bg:#fcfcfd;--panel:#fff;--sunken:#fafafc;--line:#e7e9ee;--line-2:#d8dbe2;
   --ink:#1a1b23;--ink-2:#585d6b;--ink-3:#8b909c;
   --t-method:#6e56cf;--t-function:#2e7dd1;--t-class:#b8860b;--t-constant:#0f9b8e;
@@ -516,8 +516,8 @@ function writeDashIndex(dbPath, symbols) {
 }
 
 // ZDash / Core Data schema: the normalized tables Dash produces from Apple's
-// docsets. NO searchIndex table — the registry creates the VIEW (docset.cpp:674)
-// at load time to query it. Column names/joins must match that view exactly:
+// docsets. NO searchIndex table — the registry creates the compat VIEW at load
+// time to query it. Column names/joins must match that view exactly:
 //   ztoken.ztokenname, ztokentype.ztypename, zfilepath.zpath,
 //   ztokenmetainformation.zanchor, joined via z_pk foreign keys.
 function writeZDashIndex(dbPath, symbols) {

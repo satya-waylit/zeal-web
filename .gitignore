@@ -28,3 +28,4 @@ web/docset.dsidx
 # Real third-party docset fixture — large, fetched/dropped locally, not committed.
 # (real-docset.spec.mjs skips when absent; see CLAUDE.md.)
 Django.docset.zip
+Docker.docset.zip

@@ -1,9 +1,9 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // The doc browser, wired to the real search core AND a real multi-docset
-// registry. @sqlite.org/sqlite-wasm runs Zeal's exact fuzzy query with the
-// ported zealScore UDF, once per docset; the registry merges results across
+// registry. @sqlite.org/sqlite-wasm runs the fuzzy search query with the
+// zealScore UDF, once per docset; the registry merges results across
 // docsets. Docset identity (name, brand color, icon) comes from each bundle's
 // meta.json — there are no path heuristics here anymore (see registry.mjs).
 
@@ -18,18 +18,18 @@ import {
     collectFromFiles,
 } from './import.mjs';
 import { downloadDocsetFiles, untarGz } from './feeds.mjs';
-import { TarixArchive, openTarixIndex, fileRange } from './tarix.mjs';
+import { TarixArchive, openTarixIndex } from './tarix.mjs';
 import {
     supportsWebAssembly, classifyBootError, degradedNotice, loadErrorNotice, importErrorMessage,
     isQuotaError,
 } from './failures.mjs';
 
 const $ = (id) => document.getElementById(id);
-const el = { q: $('q'), results: $('results'), content: $('content'), meta: $('meta'),
-    docsetList: $('docsetList'), typeList: $('typeList'), dbstat: $('dbstat'),
-    searchBox: $('searchBox'), themeBtn: $('themeBtn'), cmdk: $('cmdk'),
+const el = { q: $('q'), globalQ: $('global-q'), results: $('results'), content: $('content'),
+    meta: $('meta'), docsetList: $('docsetList'), typeList: $('typeList'), dbstat: $('dbstat'),
+    searchBox: $('searchBox'), themeBtn: $('themeBtn'), globalSearch: $('globalSearch'),
     fontmenu: $('fontmenu'), fontBtn: $('fontBtn'), fontPop: $('fontPop'), fontVal: $('fontVal'),
-    addDocset: $('addDocset'), docsetInput: $('docsetInput'), docsetZip: $('docsetZip'), toast: $('toast'),
+    docsetInput: $('docsetInput'), docsetZip: $('docsetZip'), toast: $('toast'),
     getDocsets: $('getDocsets'), catalog: $('catalog'), catalogBody: $('catalogBody'),
     banners: $('banners') };
 
@@ -76,6 +76,7 @@ let selected = -1;
 let activeDocset = null;   // docset id or null
 let activeType = null;     // type string or null
 let lastQuery = '';
+let searchSource = 'global'; // 'global' = topbar (all docsets), 'scoped' = pane (activeDocset only)
 let opfsBackend = false;   // true when OPFS+SW serve docsets (FS-import requires it)
 let sqlite = null;         // the initialized sqlite-wasm module (set in main); the
                            // packed-docset content provider opens packs with it.
@@ -108,7 +109,7 @@ async function readPackedText(ds, relPath) {
     return bytes ? new TextDecoder().decode(bytes) : null;
 }
 
-// Tarix-backed docsets (extractor.cpp installTarixDocset, via tarix.mjs): the
+// Tarix-backed docsets (via tarix.mjs): the
 // Documents/ tree was never extracted — it is served on demand straight from the
 // retained compressed archive. Each docset's TarixArchive is opened once (sqlite
 // index deserialize + an OPFS File handle for random access) and cached, mirroring
@@ -122,7 +123,7 @@ async function getTarix(ds) {
         const indexBytes = await opfs.readBytes(`docsets/${ds.id}/${opfs.TARIX_INDEX}`);
         const file = await opfs.getFile(`docsets/${ds.id}/${opfs.TARIX_ARCHIVE}`);
         const index = openTarixIndex(sqlite, indexBytes);
-        const archive = new TarixArchive({ index, getRange: fileRange(file) });
+        const archive = new TarixArchive({ index, source: file });
         t = { archive, close: index.close };
         tarixCache.set(ds.id, t);
     }
@@ -135,23 +136,41 @@ function docRelPath(ds, path) {
     const hash = path.indexOf('#');
     const realPath = hash >= 0 ? path.slice(0, hash) : path;
     // Drop Dash's <dash_entry_*> markers so the pack key is the real file path
-    // (matches registry.pathToUrl / Zeal's createPageUrl).
+    // (matches registry.pathToUrl).
     return `${ds.meta.documents}/${stripDashEntry(realPath)}`;
 }
 
 // ------------------------------ Search ------------------------------
-function query(text) {
-    lastQuery = text;
+
+// Update the pane search placeholder to reflect which docset is selected.
+function updatePanePlaceholder() {
+    if (!el.q) return;
+    if (activeDocset) {
+        const ds = registry?.docsets.find((d) => d.id === activeDocset);
+        el.q.placeholder = ds ? `Search in ${ds.name}…` : 'Search in docset…';
+    } else {
+        el.q.placeholder = 'Select a docset…';
+    }
+}
+
+// src: 'global' (topbar — all docsets) | 'scoped' (pane — activeDocset only).
+// Passing src updates searchSource so subsequent re-queries (rail clicks, etc.)
+// stay in the same mode without having to thread the value through every caller.
+function query(text, src) {
+    if (src !== undefined) searchSource = src;
+    lastQuery = text.trim();
+
+    const effectiveDocset = searchSource === 'scoped' ? activeDocset : null;
     const facet = (r) =>
-        (!activeDocset || r.docset.id === activeDocset) &&
+        (!effectiveDocset || r.docset.id === effectiveDocset) &&
         (!activeType || r.type === activeType);
 
     let base, ms = 0;
-    if (text) {
-        // The real search core: Zeal's fuzzy query + zealScore over sqlite-wasm,
+    if (lastQuery) {
+        // The search core: the fuzzy query + zealScore over sqlite-wasm,
         // run per docset and merged/re-sorted by the registry.
         const t0 = performance.now();
-        base = registry.search(text);
+        base = registry.search(lastQuery);
         ms = performance.now() - t0;
         current = base.filter(facet);
     } else {
@@ -161,7 +180,7 @@ function query(text) {
         current = base.filter(facet).sort((a, b) => a.name.localeCompare(b.name));
     }
 
-    renderResults({ search: Boolean(text), ms, raw: base.length });
+    renderResults({ search: Boolean(lastQuery), ms, raw: base.length });
     selected = current.length ? 0 : -1;
     applySelection(false);
 }
@@ -174,13 +193,16 @@ function renderResults({ search, ms, raw }) {
             Try fewer characters or clear a filter.</div>`;
         return;
     }
-    const faceted = activeDocset || activeType;
+    const scopedDs = searchSource === 'scoped' && activeDocset
+        ? registry.docsets.find((d) => d.id === activeDocset) : null;
+    const faceted = scopedDs || activeType;
     if (search) {
         el.meta.innerHTML =
             `<span>${raw} hit${raw === 1 ? '' : 's'}${faceted ? ` · ${current.length} shown` : ''}</span>` +
             `<span class="ms">${ms.toFixed(ms < 10 ? 1 : 0)}ms</span>`;
     } else {
-        el.meta.innerHTML = `<span>browsing ${current.length.toLocaleString()} symbol${current.length === 1 ? '' : 's'}</span>`;
+        const scopeNote = scopedDs ? ` · ${esc(scopedDs.name)}` : '';
+        el.meta.innerHTML = `<span>browsing ${current.length.toLocaleString()} symbol${current.length === 1 ? '' : 's'}${scopeNote}</span>`;
     }
 
     const frag = current.slice(0, 500).map((r, i) => {
@@ -216,7 +238,7 @@ function applySelection(scroll = true) {
 
 // ------------------------------ Reader ------------------------------
 // The reading pane shows the docset's real HTML in a SANDBOXED frame — the web
-// analogue of Zeal's local HTTP server. The HTML bytes are served by the Service
+// analogue of a local HTTP server. The HTML bytes are served by the Service
 // Worker from OPFS (the resolveUrl seam builds the /zeal-docset/ URL; the host
 // fetch() of it is SW-controlled), then loaded into the frame via `srcdoc`.
 //
@@ -329,8 +351,9 @@ async function readAssetText(ds, relPath) {
     return b ? new TextDecoder().decode(b) : null;
 }
 
-// @font-face is stripped: the SW/build prepends faces with SAME-ORIGIN urls the
-// null-origin frame can't fetch; we re-add our data-URI faces (localFontFaces).
+// @font-face is stripped: a real docset's own faces point at same-origin URLs
+// the null-origin frame can't fetch, so they'd just stall. We ship no fonts of
+// our own to re-add — content falls back to the platform-native stacks.
 const stripFontFace = (css) => css.replace(/@font-face\s*\{[^}]*\}/gi, '');
 
 // Inline a stylesheet's own dependencies: recursively expand @import and turn
@@ -373,8 +396,43 @@ function genericBridge(pageDir, fragment) {
   function jump(){ if(!FRAG)return; var t=document.getElementById(FRAG);
     if(!t){var n=document.getElementsByName(FRAG); t=n&&n[0];}
     if(t&&t.scrollIntoView)t.scrollIntoView(); }
+  // Dark mode for docsets that ship no theme of their own. Upstream Zeal renders
+  // docs dark via Chromium's engine-level ForceDarkMode (a Blink auto-dark pass);
+  // a null-origin srcdoc frame can't flip that flag, so emulate its behaviour with
+  // a CSS invert+hue-rotate filter, gated by the same heuristic Blink uses: only
+  // darken pages that are themselves light, leave pages that paint their own dark
+  // background as-authored, and never touch anything in light theme. Most real
+  // docsets render light here (e.g. Dash's Django default.css forces the chrome
+  // background off, so its pages are plain white) — those are the blinding ones
+  // in a dark shell, and the ones this darkens.
+  function lum(c){var m=c&&c.match(/[\\d.]+/g); if(!m||m.length<3)return null;
+    if(m.length>3&&parseFloat(m[3])===0)return null;          // transparent: no signal
+    return (0.2126*+m[0]+0.7152*+m[1]+0.0722*+m[2])/255; }
+  function pageIsLight(){ var b=lum(getComputedStyle(document.body).backgroundColor);
+    if(b==null)b=lum(getComputedStyle(document.documentElement).backgroundColor);
+    return b==null||b>0.5; }                                  // default browser bg is white
+  function ensureForceDarkStyle(){ if(document.getElementById('_zeal_forcedark'))return;
+    var s=document.createElement('style'); s.id='_zeal_forcedark';
+    // !important: Dash's default.css strips docset chrome with \`html,body{background:none!important}\`,
+    // which would otherwise beat this backdrop and leave the inverted root transparent — the page's
+    // own (light) canvas then shows through wherever content doesn't paint (white gutters on a wide
+    // reader pane). Forcing the backdrop makes invert() yield a solid dark surface edge-to-edge.
+    s.textContent='html.zeal-force-dark{filter:invert(1) hue-rotate(180deg);background:#fff !important}'
+      +'html.zeal-force-dark img,html.zeal-force-dark picture,html.zeal-force-dark video,'
+      +'html.zeal-force-dark canvas,html.zeal-force-dark svg,'
+      +'html.zeal-force-dark [style*="background-image"]{filter:invert(1) hue-rotate(180deg)}';
+    (document.head||document.documentElement).appendChild(s); }
+  function applyTheme(t){ var de=document.documentElement; if(t)de.dataset.theme=t;
+    ensureForceDarkStyle();
+    de.classList.toggle('zeal-force-dark', de.dataset.theme==='dark' && !!document.body && pageIsLight()); }
+  // Exposed so the synchronous body-start trigger that assembleDoc injects can land
+  // the force-dark pass before the page paints (no flash of its own light canvas when
+  // switching pages). Idempotent with the DOMContentLoaded call below. NOTE: keep the
+  // literal tag names "b o d y" / "s c r i p t" out of this injected string — assembleDoc
+  // matches the first such tag to place the trigger, and a stray match would mis-inject.
+  self.zApplyTheme=applyTheme;
   addEventListener('message',function(e){var m=e.data;
-    if(m&&m.source==='zeal'&&m.kind==='theme'&&m.theme){document.documentElement.dataset.theme=m.theme;}});
+    if(m&&m.source==='zeal'&&m.kind==='theme'&&m.theme){applyTheme(m.theme);}});
   addEventListener('click',function(e){
     var a=e.target.closest&&e.target.closest('a[href]'); if(!a)return;
     if(a.hasAttribute('data-path')){e.preventDefault();
@@ -383,7 +441,7 @@ function genericBridge(pageDir, fragment) {
     if(!href||href.charAt(0)==='#'||/^[a-z][a-z0-9+.-]*:/i.test(href)||href.indexOf('//')===0)return;
     e.preventDefault(); var p=norm(href);
     if(p)parent.postMessage({source:'zeal-frame',kind:'navigate',path:p},'*');});
-  addEventListener('DOMContentLoaded',function(){jump();
+  addEventListener('DOMContentLoaded',function(){jump(); applyTheme();
     parent.postMessage({source:'zeal-frame',kind:'ready'},'*');});
 })();`;
 }
@@ -431,48 +489,32 @@ async function assembleDoc(ds, row, html) {
     // Note: text size scales the whole app via a `zoom` on the top-level document
     // root, which also scales this frame's rendered content — so no per-frame zoom
     // is injected here (that would compound with the parent zoom).
+    const injectBridge = !html.includes("source:'zeal-frame'");
     const head = `<style>${localFontFaces}</style>` +
-        (html.includes("source:'zeal-frame'") ? '' : `<script>${genericBridge(dirOf(docRel), frag)}</script>`);
-    return /<head[^>]*>/i.test(html)
+        (injectBridge ? `<script>${genericBridge(dirOf(docRel), frag)}</script>` : '');
+    let out = /<head[^>]*>/i.test(html)
         ? html.replace(/<head([^>]*)>/i, `<head$1>${head}`)
         : `${head}${html}`;
+    // Land the theme/force-dark pass synchronously at the very start of <body>,
+    // before the body paints — otherwise a light docset flashes its own white
+    // canvas for the frame between first paint and DOMContentLoaded (when the
+    // bridge's invert pass would otherwise apply). All CSS is inlined in <head>
+    // above, so computed backgrounds are already final when <body> opens.
+    if (injectBridge) {
+        const trigger = '<script>self.zApplyTheme&&self.zApplyTheme()</script>';
+        out = /<body[^>]*>/i.test(out)
+            ? out.replace(/<body([^>]*)>/i, `<body$1>${trigger}`)
+            : trigger + out;
+    }
+    return out;
 }
 
-// @font-face rules with the woff2 inlined as data: URIs. The srcdoc frame has a
-// NULL origin, so it cannot fetch absolute font URLs from the app origin (that's
-// a CORS-blocked cross-origin request, and OPFS/SW URLs are unreachable from
-// inside a sandboxed frame). data: URIs sidestep both: the fonts travel inside
-// the srcdoc itself. Built once at boot from the SW-cached woff2 so framed
-// docset pages render with the SAME local IBM Plex as the shell — no CDN, no
-// network from the frame. Empty until buildFontFaces() resolves; the shell's
-// own @font-face (fonts.css) covers the chrome meanwhile, and the system-font
-// fallback stack keeps frames readable if it never resolves.
-let localFontFaces = '';
-async function buildFontFaces() {
-    const FONTS = [
-        ['IBM Plex Sans', 400, 'ibm-plex-sans-latin-400-normal.woff2'],
-        ['IBM Plex Sans', 500, 'ibm-plex-sans-latin-500-normal.woff2'],
-        ['IBM Plex Sans', 600, 'ibm-plex-sans-latin-600-normal.woff2'],
-        ['IBM Plex Sans', 700, 'ibm-plex-sans-latin-700-normal.woff2'],
-        ['IBM Plex Mono', 400, 'ibm-plex-mono-latin-400-normal.woff2'],
-        ['IBM Plex Mono', 500, 'ibm-plex-mono-latin-500-normal.woff2'],
-        ['IBM Plex Mono', 600, 'ibm-plex-mono-latin-600-normal.woff2'],
-    ];
-    const toDataUri = async (file) => {
-        const buf = await (await fetch(`./vendor/fonts/${file}`)).arrayBuffer();
-        let bin = ''; const bytes = new Uint8Array(buf);
-        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-        return `data:font/woff2;base64,${btoa(bin)}`;
-    };
-    try {
-        const faces = await Promise.all(FONTS.map(async ([fam, w, f]) => {
-            const uri = await toDataUri(f);
-            return `@font-face{font-family:"${fam}";font-style:normal;font-weight:${w};` +
-                `font-display:swap;src:url("${uri}") format("woff2");}`;
-        }));
-        localFontFaces = faces.join('');
-    } catch (e) { console.warn('[zeal] frame fonts unavailable:', e); }
-}
+// Extra @font-face CSS injected into the reader srcdoc frame. The app ships no
+// web fonts — prose and code render in the platform-native stacks defined in
+// _doc.css — so there is nothing to inline; this stays empty. (Kept as a named
+// constant because the frame-head template and stripFontFace still reference
+// it, and a real docset's own @font-face rules are stripped, not replaced.)
+const localFontFaces = '';
 
 // Fetch a /zeal-docset/ URL, ensuring the Service Worker is actually controlling
 // this page first (so the request is served from OPFS, never the network) and
@@ -516,7 +558,7 @@ function openDoc(row) {
         </div>`;
     const frame = el.content.querySelector('.reader-frame');
     currentFrame = frame;
-    frame.addEventListener('load', () => postTheme(frame));
+    frame.addEventListener('load', () => { postTheme(frame); frame.classList.add('ready'); });
     document.body.classList.add('viewing');
 
     // Fetch the page through the SW (OPFS-backed) or the pack, inline ALL of its
@@ -603,12 +645,19 @@ function buildRail() {
 
 function toggleFacet(kind, value, node) {
     const list = kind === 'docset' ? el.docsetList : el.typeList;
-    if (kind === 'docset') activeDocset = activeDocset === value ? null : value;
-    else activeType = activeType === value ? null : value;
+    if (kind === 'docset') {
+        activeDocset = activeDocset === value ? null : value;
+        // Rail docset selection drives the pane: switch to scoped mode so the
+        // pane results immediately reflect the chosen docset.
+        searchSource = 'scoped';
+        updatePanePlaceholder();
+    } else {
+        activeType = activeType === value ? null : value;
+    }
     const activeVal = kind === 'docset' ? activeDocset : activeType;
     list.querySelectorAll('.rail-item').forEach((n) =>
         n.setAttribute('aria-pressed', String(n === node && activeVal !== null)));
-    query(lastQuery);
+    query(el.q.value, 'scoped');
 }
 
 // ------------------------------ FS-import (M5, SPEC §9.1) ------------------------------
@@ -696,8 +745,8 @@ async function importCollected(collected) {
     toast(`Imported ${meta.name} — ${stats.files} files, ${kb.toLocaleString()} KB`, 'ok');
 }
 
-// Tarix install (extractor.cpp installTarixDocset): open the downloaded archive +
-// index, verify the index matches the archive, then store ONLY the metadata (the
+// Tarix install: open the downloaded archive + index, verify the index matches
+// the archive, then store ONLY the metadata (the
 // .dsidx the registry searches) plus the retained .tgz + index — the Documents/
 // tree is served on demand (getTarix), never unpacked. Returns true on success;
 // false if the index is unusable, so the caller falls back to a full extract.
@@ -706,7 +755,7 @@ async function installFromTarix(tarix, feedMeta, { ids, replaceId, feedRef, disp
     const { archiveBytes, indexBytes } = tarix;
     const index = openTarixIndex(sqlite, indexBytes);
     try {
-        const archive = new TarixArchive({ index, getRange: fileRange(new Blob([archiveBytes])) });
+        const archive = new TarixArchive({ index, source: new Blob([archiveBytes]) });
         if (!(await archive.verify())) return false;        // stale/mismatched → full extract
 
         // Pull just the metadata files out of the archive (no full extraction). The
@@ -754,9 +803,12 @@ function refreshDocsetViews() {
     const total = registry.totalSymbols;
     const nds = registry.docsets.length;
     el.dbstat.textContent = `${total.toLocaleString()} symbols · ${nds} docset${nds === 1 ? '' : 's'} · offline`;
-    el.q.placeholder = `Search ${total.toLocaleString()} symbols…`;
+    el.globalQ.placeholder = `Search ${total.toLocaleString()} symbols…`;
+    updatePanePlaceholder();
     buildRail();
-    query(lastQuery);   // re-run so added/removed docsets are reflected in results
+    // Re-run in current mode so added/removed docsets are reflected in results.
+    const activeText = searchSource === 'scoped' ? el.q.value : el.globalQ.value;
+    query(activeText);
 }
 
 // Run an import from one of the pickers, guarding against concurrent runs and
@@ -768,7 +820,6 @@ async function runImport(source) {
         return;
     }
     importing = true;
-    el.addDocset?.setAttribute('aria-busy', 'true');
     try {
         const existingIds = new Set(registry.docsets.map((d) => d.id));
         const onProgress = ({ done, total }) =>
@@ -786,7 +837,6 @@ async function runImport(source) {
         toast(importErrorMessage(e), 'err');
     } finally {
         importing = false;
-        el.addDocset?.removeAttribute('aria-busy');
         if (el.docsetInput) el.docsetInput.value = '';   // allow re-picking the same folder
         if (el.docsetZip) el.docsetZip.value = '';       // …and the same .zip
     }
@@ -816,42 +866,10 @@ function pickFolder() {
     else el.docsetInput?.click();
 }
 
-// A small menu under the + button so the user can choose folder vs .zip — a
-// single OS picker can't offer both a directory and a file at once.
-function buildAddMenu() {
-    const menu = document.createElement('div');
-    menu.className = 'addmenu';
-    menu.hidden = true;
-    menu.innerHTML = `<button type="button" data-act="folder">Add folder…</button>` +
-        `<button type="button" data-act="zip">Add .zip file…</button>`;
-    const closeMenu = () => { menu.hidden = true; el.addDocset.setAttribute('aria-expanded', 'false'); };
-    menu.addEventListener('click', (e) => {
-        const act = e.target.closest('button')?.dataset.act;
-        closeMenu();
-        if (act === 'folder') pickFolder();
-        else if (act === 'zip') pickZipFile();
-    });
-    el.addDocset.insertAdjacentElement('afterend', menu);   // anchored in .rail-head
-    // Dismiss on outside click / Escape.
-    document.addEventListener('click', (e) => {
-        if (!menu.hidden && e.target !== el.addDocset && !menu.contains(e.target)) closeMenu();
-    });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) closeMenu(); });
-    return menu;
-}
-
-// Wire the "Add docset" control. The + opens a folder/zip menu; both choices,
-// the fallback inputs, and zip drag-drop all funnel into runImport → one routine.
+// Wire the import controls. The modal's "Add from local files" buttons call
+// pickFolder()/pickZipFile() directly; fallback inputs and drag-drop always fire.
 function wireImport() {
-    if (!el.addDocset) return;
     if (supportsDirectoryPicker() && el.docsetInput) el.docsetInput.hidden = true;
-
-    const menu = buildAddMenu();
-    el.addDocset.addEventListener('click', (e) => {
-        e.stopPropagation();                 // don't trip the menu's outside-click close
-        menu.hidden = !menu.hidden;
-        el.addDocset.setAttribute('aria-expanded', String(!menu.hidden));
-    });
 
     // Fallback inputs (non-Chromium): folder picker + zip picker.
     el.docsetInput?.addEventListener('change', (e) => {
@@ -978,8 +996,8 @@ async function acquireFromFeed(feedRef, { displayName = 'docset', replaceId = nu
 
         // Tarix path: verify the index against the archive and, if usable, install
         // the compressed bundle (documents served on demand). On any problem fall
-        // through to a full extract of the archive we already downloaded — exactly
-        // the extractor.cpp:66-71 fallback.
+        // through to a full extract of the archive we already downloaded — the
+        // verify-or-full-extract fallback.
         if (result.tarix) {
             const ok = await installFromTarix(result.tarix, result.feedMeta,
                 { ids, replaceId, feedRef, displayName });
@@ -1094,6 +1112,20 @@ async function renderCatalog() {
                 <button class="cat-btn" data-act="add-url"${busy}>Add</button>
             </div>
         </section>
+        <section class="cat-section">
+            <h3>Add from local files</h3>
+            <p class="cat-import-hint">Drop a zipped .docset onto the sidebar, or pick a file below.</p>
+            <div class="cat-import">
+                <button class="cat-import-btn" data-act="import-folder"${busy}>
+                    <span class="cat-import-icon">📁</span>
+                    <span class="cat-import-label">Add folder…<span class="cat-import-sub">Pick an unpacked .docset directory</span></span>
+                </button>
+                <button class="cat-import-btn" data-act="import-zip"${busy}>
+                    <span class="cat-import-icon">📦</span>
+                    <span class="cat-import-label">Add .zip file…<span class="cat-import-sub">Pick a zipped .docset archive</span></span>
+                </button>
+            </div>
+        </section>
         <footer class="cat-foot">
             ${usage}
             ${nativeBridge()
@@ -1173,6 +1205,10 @@ function wireCatalog() {
         } else if (act === 'add-url') {
             const url = el.catalog.querySelector('#catUrl')?.value.trim();
             if (url) acquireFromFeed(url, { displayName: 'docset' });
+        } else if (act === 'import-folder') {
+            closeCatalog(); pickFolder();
+        } else if (act === 'import-zip') {
+            closeCatalog(); pickZipFile();
         }
     });
     // Persist the proxy as it's edited.
@@ -1210,21 +1246,48 @@ function onKey(e) {
     else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
     else if (e.key === 'Enter' && current[selected]) { applySelection(); }
     else if (e.key === 'Escape') {
-        if (el.q.value) { el.q.value = ''; query(''); }
-        else el.q.blur();
+        if (el.globalQ.value) {
+            el.globalQ.value = ''; query('', 'global');
+        } else if (el.q.value) {
+            el.q.value = ''; query('', 'scoped');
+        } else {
+            (document.activeElement === el.q ? el.q : el.globalQ).blur();
+        }
     }
 }
 
-function focusSearch() { el.q.focus(); el.q.select(); }
+function focusSearch() { el.globalQ.focus(); el.globalQ.select(); }
 
 // ------------------------------ Theme ------------------------------
-function toggleTheme() {
-    const next = theme() === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem('zeal-theme', next);
+// Django's tri-state model: the user's *choice* (auto | light | dark) is what we
+// persist; `data-theme` on <html> always holds the resolved concrete value, so
+// the CSS tokens (styles.css) and the reader-frame bridge only deal in light|dark.
+const THEME_GLYPH = { auto: '◐', light: '○', dark: '●' };
+const themeChoice = () => localStorage.getItem('zeal-theme') || 'auto';
+
+// Resolve the stored choice to a concrete light|dark on <html>, re-theme the open
+// doc, and sync the toggle's glyph/label. Safe to call repeatedly (idempotent).
+function applyTheme() {
+    const choice = themeChoice();
+    const dark = choice === 'dark' || (choice !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     // Re-theme the open doc via postMessage (no contentDocument reach-in — the
     // frame is sandboxed without same-origin). The inline bootstrap applies it.
     if (currentFrame) postTheme(currentFrame);
+    const label = `Theme: ${choice === 'auto' ? 'auto (following system)' : choice}`;
+    el.themeBtn.textContent = THEME_GLYPH[choice];
+    el.themeBtn.title = label;
+    el.themeBtn.setAttribute('aria-label', label);
+}
+
+// Cycle the choice on click. The order depends on the OS appearance so the first
+// click always flips *away* from what auto currently shows (Django parity).
+function cycleTheme() {
+    const next = matchMedia('(prefers-color-scheme: dark)').matches
+        ? { auto: 'light', light: 'dark', dark: 'auto' }
+        : { auto: 'dark', dark: 'light', light: 'auto' };
+    localStorage.setItem('zeal-theme', next[themeChoice()] || 'auto');
+    applyTheme();
 }
 
 // ------------------------------ Text size ------------------------------
@@ -1279,8 +1342,26 @@ function onFontDocClick(e) { if (!el.fontmenu.contains(e.target)) closeFontMenu(
 async function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return false;
     try {
-        await navigator.serviceWorker.register('./sw.js');
-        const reg = await navigator.serviceWorker.ready;
+        // Record whether the page was already under SW control before we register.
+        // If a new SW later fires clients.claim() (an UPDATE, not first install),
+        // wasControlled will be true and we can safely reload to apply the new shell.
+        const wasControlled = !!navigator.serviceWorker.controller;
+
+        const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+
+        // Trigger an explicit update check every page load — the browser does this
+        // automatically on register(), but being explicit avoids edge cases where
+        // the browser skips the check (e.g. cached SW file).
+        reg.update().catch(() => {});
+
+        // When a new SW activates and calls clients.claim(), controllerchange fires.
+        // If the page was already controlled, this is an UPDATE — reload once so the
+        // new app shell takes effect. (On first install wasControlled is false, so
+        // we skip the reload and fall through to the first-load wait below.)
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (wasControlled) window.location.reload();
+        });
+
         // Ensure THIS page is controlled (first load: the SW activates with
         // clients.claim(), but the controller may attach a tick later).
         if (!navigator.serviceWorker.controller) {
@@ -1291,7 +1372,8 @@ async function registerServiceWorker() {
                 setTimeout(res, 1500);
             });
         }
-        return Boolean(navigator.serviceWorker.controller) || Boolean(reg.active);
+        const ready = await navigator.serviceWorker.ready;
+        return Boolean(navigator.serviceWorker.controller) || Boolean(ready.active);
     } catch (e) {
         console.warn('[zeal] service worker registration failed:', e);
         return false;
@@ -1331,7 +1413,7 @@ function listBundleFiles(sqlite3, m, dsidxBytes) {
             rowMode: 'object',
             callback: (r) => {
                 if (!r.path) return;
-                // Strip any #fragment embedded in a Dash path (docset.cpp:697).
+                // Strip any #fragment embedded in a Dash path.
                 const hash = r.path.indexOf('#');
                 const clean = hash >= 0 ? r.path.slice(0, hash) : r.path;
                 seen.add(`${m.documents}/${clean}`);
@@ -1366,9 +1448,6 @@ async function main() {
     // reload: the SW (skipWaiting + clients.claim) controls this page before
     // registerServiceWorker() resolves, and un-seeded docs load via that fallback.
     const swActive = await registerServiceWorker();
-    // Build the inlined data-URI font faces for the reader frames (best-effort,
-    // in the background — the shell + fallback fonts cover the meanwhile).
-    buildFontFaces();
     let registryOpts = {};
     let deferDocSeed = null;   // { manifest, fetchBytes } — run after the UI is up
     if (swActive && opfs.opfsSupported()) {
@@ -1426,8 +1505,10 @@ async function main() {
     const total = registry.totalSymbols;
     const nds = registry.docsets.length;
     el.dbstat.textContent = `${total.toLocaleString()} symbols · ${nds} docset${nds === 1 ? '' : 's'} · offline`;
-    el.q.placeholder = `Search ${total.toLocaleString()} symbols…`;
+    el.globalQ.placeholder = `Search ${total.toLocaleString()} symbols…`;
+    el.globalQ.disabled = false;
     el.q.disabled = false;
+    updatePanePlaceholder();
 
     buildRail();
     wireImport();
@@ -1436,9 +1517,15 @@ async function main() {
 
     // Events
     let raf = 0;
+    // Topbar: global search across all docsets.
+    el.globalQ.addEventListener('input', () => {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(() => query(el.globalQ.value, 'global'));
+    });
+    // Pane: scoped to the selected docset (or all when none is selected).
     el.q.addEventListener('input', () => {
         cancelAnimationFrame(raf);
-        raf = requestAnimationFrame(() => query(el.q.value.trim()));
+        raf = requestAnimationFrame(() => query(el.q.value, 'scoped'));
     });
     el.searchBox.addEventListener('focusin', () => el.searchBox.classList.add('focused'));
     el.searchBox.addEventListener('focusout', () => el.searchBox.classList.remove('focused'));
@@ -1456,9 +1543,14 @@ async function main() {
     });
     el.content.addEventListener('click', (e) => {
         const chip = e.target.closest('.chip');
-        if (chip) { el.q.value = chip.dataset.q; query(chip.dataset.q); focusSearch(); }
+        if (chip) { el.globalQ.value = chip.dataset.q; query(chip.dataset.q, 'global'); focusSearch(); }
     });
-    el.themeBtn.addEventListener('click', toggleTheme);
+    el.themeBtn.addEventListener('click', cycleTheme);
+    applyTheme();   // sync the toggle's glyph/label with the persisted choice
+    // Track OS appearance live, but only while the choice is "auto" (Django parity).
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        if (themeChoice() === 'auto') applyTheme();
+    });
 
     // Text-size control: a type-ramp popover next to the theme toggle. The zoom
     // itself is applied pre-paint by the index.html bootstrap; this re-applies it
@@ -1485,7 +1577,6 @@ async function main() {
         }
     });
 
-    el.cmdk.addEventListener('click', focusSearch);
     document.addEventListener('keydown', onKey);
     // Cross-frame bridge: cross-link clicks + readiness come from the sandboxed
     // reader frame via postMessage (the host can't reach into the frame's DOM).

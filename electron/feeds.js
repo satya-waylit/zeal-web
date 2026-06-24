@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 
 // Docset acquisition for the Electron shell (SPEC §9, M5/M7).
 //
@@ -9,20 +9,16 @@
 // constraint, so it downloads + extracts and lays the result out as the docset
 // bundle structure the registry (M3) and the OPFS service worker (M4) expect.
 //
-// Reference (Qt/C++): the feed format and fields mirror
-//   zeal/src/libs/registry/docsetmetadata.cpp
-// and the extraction/layout contract mirrors
-//   zeal/src/libs/core/extractor.cpp
-//   zeal/src/libs/ui/docsetsdialog.cpp  (downloadDashDocset / installDownloadedDocset)
+// Format reference: the feed-format fields follow the Dash docset feed format
+// (Kapeli's public XML/JSON manifest), and the extraction/layout contract follows
+// the .tgz/tar layout of a `.docset` bundle. The same references feeds.mjs uses,
+// kept in sync so both shells agree.
 //
-// Feed-format fields replicated from docsetmetadata.cpp:
-//   - JSON feed (DocsetMetadata(const QJsonObject&), lines 17-58):
-//       name (19), title (20), aliases (32-35), versions (37-40),
-//       revision (44, string->int), size (46, int64), tarix (48, bool),
-//       feed_url (50), urls[] (52-55), extra (57).
-//   - Dash XML feed (fromDashFeed, lines 184-230):
-//       <name> (208-215), <version> (216-220), <url> (221-226).
-//       The docset name defaults to the feed file name minus ".xml" (188-193).
+// Feed-format fields:
+//   - JSON feed: name, title, aliases, versions, revision (string→int),
+//       size (int64), tarix (bool), feed_url, urls[], extra.
+//   - Dash XML feed: a flat list of <name>, <version>, <url> elements.
+//       The docset name defaults to the feed file name minus ".xml".
 
 'use strict';
 
@@ -45,7 +41,7 @@ function requireTar() {
 //
 //   <docsetsDir>/<Name>.docset/Contents/Resources/docSet.dsidx
 //   <docsetsDir>/<Name>.docset/Contents/Resources/Documents/...
-//   <docsetsDir>/<Name>.docset/meta.json   (written post-extract, like Qt)
+//   <docsetsDir>/<Name>.docset/meta.json   (written post-extract)
 //
 // This is the same logical tree the PWA persists in OPFS (SPEC §8.1). Both
 // shells therefore agree on a single layout: the renderer/registry resolves a
@@ -53,7 +49,7 @@ function requireTar() {
 // opens the index at `.../Resources/docSet.dsidx` — identical whether the bytes
 // came from OPFS (PWA) or this directory (Electron). The Electron renderer can
 // additionally be pointed at this directory via the `app://` / loopback layer
-// in main.js, mirroring Qt's local HttpServer mount (httpserver.h).
+// in main.js (the local-HTTP-server analogue).
 // ---------------------------------------------------------------------------
 
 let _docsetsDir = path.join(os.tmpdir(), 'zeal-web-docsets');
@@ -71,7 +67,6 @@ function docsetsDir() {
 // ---------------------------------------------------------------------------
 
 // Parse a Dash XML feed (the common case for user feeds, e.g. dash-feed://).
-// Mirrors DocsetMetadata::fromDashFeed (docsetmetadata.cpp:184-230).
 // We avoid a heavy XML dependency: the Dash feed schema is a flat list of
 // <name>, <version> and <url> elements, extractable with a tolerant regex.
 function parseDashXmlFeed(feedUrl, xml) {
@@ -91,7 +86,7 @@ function parseDashXmlFeed(feedUrl, xml) {
     return out;
   };
 
-  // Default name from the feed file name, minus ".xml" (docsetmetadata.cpp:188-193).
+  // Default name from the feed file name, minus ".xml".
   let name = pick('name');
   if (!name) {
     name = path.basename(new URL(feedUrl).pathname);
@@ -100,8 +95,8 @@ function parseDashXmlFeed(feedUrl, xml) {
     }
   }
 
-  const versions = pickAll('version'); // docsetmetadata.cpp:216-220
-  const urls = pickAll('url'); // docsetmetadata.cpp:221-226
+  const versions = pickAll('version');
+  const urls = pickAll('url');
 
   return normalizeMetadata({
     name,
@@ -114,7 +109,6 @@ function parseDashXmlFeed(feedUrl, xml) {
 }
 
 // Parse a JSON feed (the dash-docs feed manifest shape).
-// Mirrors DocsetMetadata(const QJsonObject&) (docsetmetadata.cpp:17-58).
 function parseJsonFeed(feedUrl, json) {
   const o = typeof json === 'string' ? JSON.parse(json) : json;
   return normalizeMetadata({
@@ -122,13 +116,13 @@ function parseJsonFeed(feedUrl, json) {
     title: o.title || o.name,
     aliases: Array.isArray(o.aliases) ? o.aliases : [],
     versions: Array.isArray(o.versions) ? o.versions : [],
-    // Qt parses revision as a string then toInt() (docsetmetadata.cpp:42-44).
+    // revision is carried as a string in the feed; coerce to int.
     revision: o.revision != null ? parseInt(o.revision, 10) || 0 : 0,
-    size: o.size != null ? Number(o.size) : 0, // int64 (docsetmetadata.cpp:46)
-    tarix: Boolean(o.tarix), // (docsetmetadata.cpp:48)
-    feed_url: o.feed_url || feedUrl, // (docsetmetadata.cpp:50)
-    urls: Array.isArray(o.urls) ? o.urls : [], // (docsetmetadata.cpp:52-55)
-    extra: o.extra || {}, // (docsetmetadata.cpp:57)
+    size: o.size != null ? Number(o.size) : 0,
+    tarix: Boolean(o.tarix),
+    feed_url: o.feed_url || feedUrl,
+    urls: Array.isArray(o.urls) ? o.urls : [],
+    extra: o.extra || {},
   });
 }
 
@@ -137,7 +131,7 @@ function normalizeMetadata(m) {
   if (!name) {
     throw new Error('Invalid docset feed: missing <name>.');
   }
-  // latestVersion() == versions.first() (docsetmetadata.cpp:149-152).
+  // The current version is the first entry in the feed's version list.
   const versions = m.versions || [];
   return {
     name,
@@ -181,7 +175,7 @@ function normalizeFeedUrl(feedUrlOrName) {
   if (!s) {
     throw new Error('Empty feed URL.');
   }
-  // Mirrors the dash-feed:// handling in docsetsdialog.cpp:155-158.
+  // Unwrap the dash-feed:// scheme to the underlying http(s) URL.
   if (s.startsWith('dash-feed://')) {
     s = decodeURIComponent(s.slice('dash-feed://'.length));
   }
@@ -202,7 +196,7 @@ async function fetchFeed(feedUrl) {
   return parseFeed(feedUrl, body, contentType);
 }
 
-// Pick an archive URL. Qt picks a random mirror from `urls` (docsetmetadata.cpp:174-177).
+// Pick an archive URL: a random mirror from the feed's `urls` list.
 function pickArchiveUrl(metadata) {
   const urls = metadata.urls || [];
   if (urls.length === 0) {
@@ -240,14 +234,12 @@ async function downloadArchive(archiveUrl, destFile, onProgress) {
 // ---------------------------------------------------------------------------
 // Extraction.
 //
-// Replicates Extractor::extract (extractor.cpp:27-39 + extractEntries:89-207):
+// Unpacks a docset `.tgz` into the bundle layout:
 //   - gunzip + untar a `.tgz`;
-//   - STRIP the single leading directory inside the archive (root handling,
-//     extractor.cpp:128-130) so entries like `Foo.docset/Contents/...` land
-//     directly under our `<Name>.docset/` destination;
-//   - reject entries that escape the destination (path traversal guard,
-//     extractor.cpp:137-144);
-//   - emit byte progress (extractor.cpp:262-272).
+//   - STRIP the single leading directory inside the archive so entries like
+//     `Foo.docset/Contents/...` land directly under our `<Name>.docset/` dest;
+//   - reject entries that escape the destination (path-traversal guard);
+//   - emit byte progress.
 //
 // We use the `tar` library's strip + filter + onentry hooks to do exactly this.
 // ---------------------------------------------------------------------------
@@ -262,10 +254,10 @@ async function extractArchive(tgzFile, destDocsetDir, onProgress) {
   await tar.x({
     file: tgzFile,
     cwd: destDocsetDir,
-    // strip:1 == "remove the leading directory in the archive" (extractor.cpp:128-130).
+    // strip:1 == "remove the leading directory in the archive".
     strip: 1,
-    // Path-traversal guard, mirroring extractor.cpp:137-144. `tar` also rejects
-    // absolute paths and `..` by default; this is belt-and-suspenders.
+    // Path-traversal guard. `tar` also rejects absolute paths and `..` by
+    // default; this is belt-and-suspenders.
     filter: (entryPath) => {
       const resolved = path.resolve(destRoot, entryPath);
       return resolved === destRoot || resolved.startsWith(destRoot + path.sep);
@@ -279,8 +271,8 @@ async function extractArchive(tgzFile, destDocsetDir, onProgress) {
   return { extractedBytes };
 }
 
-// Write meta.json next to the bundle, mirroring DocsetMetadata::save
-// (docsetmetadata.cpp:63-122) — the registry reads this for title/version/feed.
+// Write meta.json next to the bundle — the registry reads this for
+// title/version/feed.
 async function writeMeta(destDocsetDir, metadata) {
   const meta = {
     name: metadata.name,
@@ -328,10 +320,10 @@ async function downloadDocset(feedUrlOrName, onProgress = () => {}) {
 
   // tarix: the in-app catalog installs through the RENDERER (window.zealNative.fetchUrl
   // → feeds.mjs fetchImpl), and feeds.mjs/tarix.mjs implement tarix partial-extract
-  // there (extractor.cpp:44-85 installTarixDocset) — so tarix works in the desktop app
-  // via that path. This all-in-main downloadDocset() is the legacy/unused fallback and
-  // still does a full extract; porting tarix here too is only needed if a caller revives
-  // the main-process install path (SPEC §9.2).
+  // there — so tarix works in the desktop app via that path. This all-in-main
+  // downloadDocset() is the legacy/unused fallback and still does a full extract;
+  // porting tarix here too is only needed if a caller revives the main-process
+  // install path (SPEC §9.2).
   if (metadata.tarix) {
     onProgress({ phase: 'note', message: 'tarix partial-extract handled in the renderer (tarix.mjs); main-process path does a full extract.' });
   }
@@ -346,7 +338,7 @@ async function downloadDocset(feedUrlOrName, onProgress = () => {}) {
     await downloadArchive(archiveUrl, tgzFile, onProgress);
 
     const destDocsetDir = path.join(docsetsDir(), `${metadata.name}.docset`);
-    // Replace any existing install (docsetsdialog.cpp:384-386).
+    // Replace any existing install.
     await fsp.rm(destDocsetDir, { recursive: true, force: true });
 
     onProgress({ phase: 'extract', extracted: 0 });

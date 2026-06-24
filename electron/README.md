@@ -1,5 +1,5 @@
-<!-- Copyright (C) Oleg Shparber, et al. <https://zealdocs.org> -->
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (c) 2026 Waylit -->
+<!-- SPDX-License-Identifier: MIT -->
 
 # Zeal Web — Electron wrapper (M7)
 
@@ -87,15 +87,15 @@ native fetch bridge, and the `/zeal-download/` mount is reserved for a future
 serve-from-disk path.
 
 Serving docset files under the **same secure origin** is the Electron analogue
-of Zeal's local `HttpServer` mount (`zeal/src/libs/core/httpserver.h`: a
-prefix→path mount with a traversal-safe path resolver) and of the PWA's Service
+of a local HTTP server mount (a prefix→path mount with a traversal-safe path
+resolver) and of the PWA's Service
 Worker (SPEC §8.2). The reader `<iframe>` points at `app://` URLs exactly as it
 would point at SW-served URLs in the PWA — the renderer is unchanged.
 
 **Alternative considered:** an in-process loopback server
 (`http://127.0.0.1:<port>`) also yields a secure context. We chose `app://` to
-avoid binding a port, to sidestep the Chromium restricted-port pitfalls Zeal's
-`main.cpp` documents, and to keep a stable private origin. The loopback option
+avoid binding a port, to sidestep the Chromium restricted-port pitfalls, and to
+keep a stable private origin. The loopback option
 remains a drop-in swap behind the same mount contract.
 
 ## Shared docset-bundle layout contract (registry M3 + OPFS M4)
@@ -104,7 +104,7 @@ Both shells agree on one on-disk/in-OPFS layout — a Dash bundle (SPEC §4):
 
 ```
 <Name>.docset/
-  meta.json                              # written post-install (mirrors DocsetMetadata::save)
+  meta.json                              # written post-install
   Contents/Resources/
     docSet.dsidx                          # the SQLite index
     Documents/                            # the HTML/CSS/JS, keyed by searchIndex.path
@@ -121,19 +121,18 @@ way in both: open `…/Resources/docSet.dsidx`, then fetch
 is readable by the same renderer code. (Migrating files between the Electron
 directory and OPFS is a straight tree copy — no transform.)
 
-## Feed format (replicated from `docsetmetadata.cpp`)
+## Feed format (the Dash docset feed)
 
-`feeds.js` parses both feed shapes Zeal supports, citing the C++ source:
+`feeds.js` parses both shapes of the Dash docset feed:
 
-- **JSON manifest** — `DocsetMetadata(const QJsonObject&)`,
-  `docsetmetadata.cpp:17–58`: `name`, `title`, `aliases`, `versions`,
+- **JSON manifest**: `name`, `title`, `aliases`, `versions`,
   `revision` (string→int), `size` (int64), **`tarix`** (bool), **`feed_url`**,
   `urls[]`, `extra`.
-- **Dash XML feed** — `fromDashFeed`, `docsetmetadata.cpp:184–230`: `<name>`,
-  `<version>`, `<url>`; name defaults to the feed file name minus `.xml`.
+- **Dash XML feed**: a flat list of `<name>`, `<version>`, `<url>` elements;
+  name defaults to the feed file name minus `.xml`.
 
-`latestVersion()` = `versions[0]`; the archive mirror is chosen at random from
-`urls` (`docsetmetadata.cpp:174–177`).
+The current version is `versions[0]`; the archive mirror is chosen at random from
+`urls`.
 
 ## Download / extract flow (IPC)
 
@@ -158,11 +157,9 @@ does not currently use it.
    - normalises the URL (handles `dash-feed://`, validates http/https),
    - fetches + parses the feed → metadata,
    - stream-downloads the `.tgz` to a temp file (no CORS in main),
-   - extracts with `tar` using **`strip: 1`** (drops the archive's leading dir,
-     mirroring `Extractor::extractEntries` root handling,
-     `extractor.cpp:128–130`) and a **path-traversal guard**
-     (`extractor.cpp:137–144`),
-   - writes `meta.json` (mirrors `DocsetMetadata::save`),
+   - extracts with `tar` using **`strip: 1`** (drops the archive's leading dir)
+     and a **path-traversal guard**,
+   - writes `meta.json`,
    - verifies `Contents/Resources/docSet.dsidx` exists.
 3. Byte-level progress is emitted throughout and forwarded over IPC
    (`zeal:download-progress`) to `zealNative.onDownloadProgress(cb)`.
@@ -185,8 +182,7 @@ archive URLs the user chose.
   extraction with strip + traversal guard, `meta.json` write, bundle verify,
   installed-docset listing, navigation lockdown, single-instance.
 - **Stubbed / TODO:**
-  - **tarix partial-extract** (`Extractor::installTarixDocset`,
-    `extractor.cpp:44–85`): **implemented in the web core** (`web/tarix.mjs` +
+  - **tarix partial-extract**: **implemented in the web core** (`web/tarix.mjs` +
     `web/feeds.mjs`) and used by the in-app catalog, which installs through the
     renderer (`window.zealNative.fetchUrl` → `feeds.mjs` `fetchImpl`) — so a
     `tarix` feed is partial-extracted and served on demand in the desktop app too.

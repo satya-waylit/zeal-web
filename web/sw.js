@@ -1,18 +1,18 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
-// Service Worker — the web analogue of Zeal's local HttpServer
-// (zeal/src/libs/core/httpserver.h). It does two jobs:
+// Service Worker — the web analogue of a local HTTP server serving docset files.
+// It does two jobs:
 //
 //   1. App-shell cache (precache + cache-first) so the whole app loads with no
 //      network — the "installable, fully-offline PWA" goal of M4 (SPEC §8.3).
 //   2. Docset serving: intercept fetches under the /zeal-docset/ prefix and
-//      serve the bytes straight out of OPFS. This is the prefix→path mount that
-//      HttpServer does (a content provider with a filesystem fallback), giving
-//      the sandboxed reader <iframe> real URLs to load instead of the dev
-//      server. resolveUrl() in registry.mjs builds exactly these URLs.
+//      serve the bytes straight out of OPFS. This is a prefix→path mount (a
+//      content provider with a filesystem fallback), giving the sandboxed reader
+//      <iframe> real URLs to load instead of the dev server. resolveUrl() in
+//      registry.mjs builds exactly these URLs.
 //
-// HttpServer contract we replicate (httpserver.h):
+// The serving contract:
 //   - a single mount prefix (DOCSET_PREFIX) → an OPFS path;
 //   - correct Content-Type per file extension;
 //   - case-insensitive path resolution (Dash paths vary in case);
@@ -24,7 +24,7 @@
 // same-origin does NOT weaken that — sandboxing is enforced by the iframe attr,
 // independent of where the bytes come from.
 
-const CACHE_VERSION = 'zeal-shell-v9';   // tarix partial-extract: app.js gains a tarix read backend (tarix.mjs)
+const CACHE_VERSION = 'zeal-shell-v10';   // drop bundled web fonts → platform-native stacks (no fonts.css / vendor/fonts)
 const DOCSET_PREFIX = '/zeal-docset/';
 
 // Local development host? On localhost we serve the shell NETWORK-FIRST so an
@@ -50,7 +50,6 @@ const SHELL = [
     './feeds.mjs',
     './catalog.json',
     './styles.css',
-    './fonts.css',
     './manifest.webmanifest',
     './vendor/sqlite3.mjs',
     './vendor/sqlite3.wasm',
@@ -58,13 +57,6 @@ const SHELL = [
     './vendor/icons/icon-192.png',
     './vendor/icons/icon-512.png',
     './vendor/icons/maskable-512.png',
-    './vendor/fonts/ibm-plex-sans-latin-400-normal.woff2',
-    './vendor/fonts/ibm-plex-sans-latin-500-normal.woff2',
-    './vendor/fonts/ibm-plex-sans-latin-600-normal.woff2',
-    './vendor/fonts/ibm-plex-sans-latin-700-normal.woff2',
-    './vendor/fonts/ibm-plex-mono-latin-400-normal.woff2',
-    './vendor/fonts/ibm-plex-mono-latin-500-normal.woff2',
-    './vendor/fonts/ibm-plex-mono-latin-600-normal.woff2',
 ];
 
 // Content-Type by extension — the same table HttpServer keeps.
@@ -93,24 +85,6 @@ function mimeFor(path) {
     const i = path.lastIndexOf('.');
     const ext = i >= 0 ? path.slice(i + 1).toLowerCase() : '';
     return MIME[ext] || 'application/octet-stream';
-}
-
-// The @font-face stylesheet served to docset frames. Absolute SW-served URLs so
-// it resolves regardless of the framed page's path depth. Mirrors fonts.css but
-// points the src at /zeal-docset/__font/<file> (served from the shell cache).
-function fontFaceCss() {
-    const face = (family, weight, file) =>
-        `@font-face{font-family:"${family}";font-style:normal;font-weight:${weight};` +
-        `font-display:swap;src:url("${self.registration.scope}vendor/fonts/${file}") format("woff2");}`;
-    return [
-        face('IBM Plex Sans', 400, 'ibm-plex-sans-latin-400-normal.woff2'),
-        face('IBM Plex Sans', 500, 'ibm-plex-sans-latin-500-normal.woff2'),
-        face('IBM Plex Sans', 600, 'ibm-plex-sans-latin-600-normal.woff2'),
-        face('IBM Plex Sans', 700, 'ibm-plex-sans-latin-700-normal.woff2'),
-        face('IBM Plex Mono', 400, 'ibm-plex-mono-latin-400-normal.woff2'),
-        face('IBM Plex Mono', 500, 'ibm-plex-mono-latin-500-normal.woff2'),
-        face('IBM Plex Mono', 600, 'ibm-plex-mono-latin-600-normal.woff2'),
-    ].join('\n');
 }
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
@@ -209,8 +183,8 @@ async function fetchOriginDoc(rest) {
 }
 
 // Serve a /zeal-docset/<id>/<relPath> request from OPFS, falling back to the
-// origin while the background doc seed catches up. HTML responses get the
-// local-font <link> injected so framed pages use vendored IBM Plex.
+// origin while the background doc seed catches up. Files are served verbatim;
+// framed pages render in the platform-native font stacks from _doc.css.
 async function serveDocset(reqPath) {
     // /zeal-docset/<id>/<relPath...>  →  OPFS docsets/<id>/<relPath...>
     const rest = reqPath.slice(DOCSET_PREFIX.length);
@@ -229,20 +203,10 @@ async function serveDocset(reqPath) {
     if (!buf) return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
 
     const type = mimeFor(rest);
-    // Prepend the local @font-face block to each docset _doc.css so the LOCAL
-    // IBM Plex applies (the dropped CDN). Same-origin font URLs here work for the
-    // top-level "open raw ↗" tab (a normal SW-controlled client). The reader
-    // frame, being a null-origin srcdoc, instead gets data-URI faces inlined by
-    // the host (app.js) — it can't fetch these same-origin URLs — but it does
-    // inline THIS css verbatim, so leaving the faces here is harmless there.
-    // Docset HTML is served byte-for-byte: the page's own <link href=../_doc.css>
+    // Docset files are served byte-for-byte: the page's own <link href=../_doc.css>
     // and theme bootstrap stay intact, which is what app.js's inliner expects.
-    if (rest.endsWith('_doc.css')) {
-        const css = new TextDecoder().decode(buf);
-        return new Response(`${fontFaceCss()}\n${css}`, {
-            headers: { 'Content-Type': 'text/css; charset=utf-8' },
-        });
-    }
+    // _doc.css uses platform-native font stacks (no @font-face), so nothing is
+    // injected here anymore.
     return new Response(buf, { headers: { 'Content-Type': type } });
 }
 

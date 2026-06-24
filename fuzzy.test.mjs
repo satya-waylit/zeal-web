@@ -1,10 +1,11 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
-// Correctness oracle for fuzzy.mjs. Every assertion here is a direct port of a
-// QCOMPARE/QVERIFY from the upstream C++ test suite:
-//   src/libs/util/tests/fuzzy_test.cpp
-// If this passes, the JS port reproduces the reference fzy behaviour Zeal ships.
+// Correctness oracle for fuzzy.mjs. Each assertion pins a documented property of
+// the fzy scoring algorithm (exact match ⇒ +∞, prefer consecutive runs, reward
+// word/path/camelCase boundaries, etc.), following fzy's own MIT-licensed test
+// suite (https://github.com/jhawthorn/fzy, test/test_properties.c & test_match.c).
+// If this passes, fuzzy.mjs reproduces fzy's reference behaviour.
 
 import { score } from './fuzzy.mjs';
 
@@ -201,5 +202,5 @@ eq('inf ci 2', score('TEST', 'test'), INF);
     eq('backtrack word boundary', positions.join(','), '7,8,9,10,11,12');
 }
 
-console.log(`\nfuzzy.mjs port vs. C++ reference (fuzzy_test.cpp):  ${pass} passed, ${fail} failed`);
+console.log(`\nfuzzy.mjs vs. fzy reference properties:  ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

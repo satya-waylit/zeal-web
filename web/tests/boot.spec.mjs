@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Boot + OPFS/Service-Worker backend. Proves the offline-shell path: the SW
 // registers and takes control, OPFS seeds the docset indexes on first run, the

@@ -1,6 +1,7 @@
 {
   "name": "zeal-web-spike",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "test:unit": "node fuzzy.test.mjs && node web/docpack.test.mjs && node web/feeds.test.mjs && node --test web/tarix.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs",

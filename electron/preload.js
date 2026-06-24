@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 
 // Preload — the only bridge between the untrusted renderer (the web core) and
 // the Node-capable main process. Runs with contextIsolation ON and

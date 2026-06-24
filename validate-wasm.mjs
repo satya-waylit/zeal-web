@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Validates the *real* @sqlite.org/sqlite-wasm build (the same WASM the browser
 // loads) using the identical DB-setup path as web/app.js: deserialize a real

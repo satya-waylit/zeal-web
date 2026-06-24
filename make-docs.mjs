@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Generates a real HTML document corpus under web/docs/, one file per indexed
 // symbol — the web analogue of a Dash docset's Documents/ folder. The browser
@@ -176,7 +176,7 @@ function page(row, all) {
 // ---- Stylesheet ----------------------------------------------------------
 const CSS = `/* Generated docset page styles. Theme set via [data-theme] by the host. */
 :root{
-  --font-sans:"IBM Plex Sans",system-ui,sans-serif;--font-mono:"IBM Plex Mono",ui-monospace,monospace;
+  --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",Ubuntu,Cantarell,"Helvetica Neue",Arial,sans-serif;--font-mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Noto Sans Mono","Liberation Mono","Roboto Mono",monospace;
   --bg:#fcfcfd;--panel:#fff;--sunken:#fafafc;--line:#e7e9ee;--line-2:#d8dbe2;
   --ink:#1a1b23;--ink-2:#585d6b;--ink-3:#8b909c;
   --t-method:#6e56cf;--t-function:#2e7dd1;--t-class:#b8860b;--t-constant:#0f9b8e;

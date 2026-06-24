@@ -1,5 +1,5 @@
-// Copyright (C) Oleg Shparber, et al. <https://zealdocs.org>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
 //
 // Accessibility behaviour (ROADMAP P1 a11y). The static contrast audit lives in
 // web/a11y-contrast.test.mjs (node); this drives the real browser to prove the
