@@ -24,7 +24,7 @@
 // same-origin does NOT weaken that — sandboxing is enforced by the iframe attr,
 // independent of where the bytes come from.
 
-const CACHE_VERSION = 'zeal-shell-v10';   // drop bundled web fonts → platform-native stacks (no fonts.css / vendor/fonts)
+const CACHE_VERSION = 'zeal-shell-v11';   // + tarix.mjs / vendor/indexed-tar.mjs (were missing → offline boot 504'd)
 const DOCSET_PREFIX = '/zeal-docset/';
 
 // Local development host? On localhost we serve the shell NETWORK-FIRST so an
@@ -34,7 +34,12 @@ const DOCSET_PREFIX = '/zeal-docset/';
 const IS_DEV = ['localhost', '127.0.0.1', '[::1]', '::1', '0.0.0.0'].includes(self.location.hostname);
 
 // The app shell: everything needed to boot offline. Paths are root-relative to
-// the SW scope (web/). Keep in sync with index.html's <script>/<link> graph.
+// the SW scope (web/). Keep in sync with index.html's <script>/<link> graph AND
+// the transitive ESM import graph under it — app.js registers this SW, so on a
+// first visit the module graph is fetched BEFORE the SW controls the page and an
+// unlisted module is never cached at all. It then 504s on the first load without
+// a server, breaking the import chain and hanging boot. offline.spec.mjs guards
+// this by reloading with the origin killed; it names any asset that 504s.
 const SHELL = [
     './',
     './index.html',
@@ -48,11 +53,13 @@ const SHELL = [
     './import.mjs',
     './docpack.mjs',
     './feeds.mjs',
+    './tarix.mjs',
     './catalog.json',
     './styles.css',
     './manifest.webmanifest',
     './vendor/sqlite3.mjs',
     './vendor/sqlite3.wasm',
+    './vendor/indexed-tar.mjs',
     './vendor/icons/icon.svg',
     './vendor/icons/icon-192.png',
     './vendor/icons/icon-512.png',
