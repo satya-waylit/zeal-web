@@ -5,7 +5,16 @@
 // `collectFromFiles`) into a single-file docdb (see docdb.mjs).
 
 import { buildDocDb } from './docdb.mjs';
-import { stripDashEntry } from './registry.mjs';
+
+// Strip Dash's "<dash_entry_*>" metadata markers from a path or fragment. Real
+// (esp. ZDash) docsets put per-entry display metadata at the FRONT of the
+// searchIndex path column, e.g.
+//   <dash_entry_menuDescription=…><dash_entry_name=QuerySet%20API>doc/ref/models/querysets.html
+// The file path is what remains once the tags are gone. The match is greedy to
+// the LAST '>' so a run of several tags goes in one pass (Dash searchIndex path
+// format). Done once here, at conversion, so docdb rows hold clean paths.
+export const DASH_ENTRY_RE = /<dash_entry_.*>/;
+export function stripDashEntry(s) { return String(s).replace(DASH_ENTRY_RE, ''); }
 
 // ZDash docsets keep entries in Apple Core Data tables. This view rebuilds the
 // four searchIndex columns by joining along the Core Data foreign keys:
@@ -70,11 +79,13 @@ export async function docsetToDocDb(sqlite3, { meta, entries }) {
     const idx = entries.find((e) => e.relPath.toLowerCase() === idxPath);
     if (!idx) throw new Error(`docset index not found: ${meta.index}`);
 
+    // Bundle paths vary in case (Documents vs documents), so match the prefix
+    // case-insensitively, like the index lookup above.
     const docs = String(meta.documents || '').replace(/\/+$/, '');
-    const prefix = docs ? docs + '/' : '';
+    const prefix = docs ? (docs + '/').toLowerCase() : '';
     const files = [];
     for (const e of entries) {
-        if (e.relPath.startsWith(prefix)) files.push({ path: e.relPath.slice(prefix.length), data: e.data });
+        if (e.relPath.toLowerCase().startsWith(prefix)) files.push({ path: e.relPath.slice(prefix.length), data: e.data });
     }
 
     const out = { source: 'import' };

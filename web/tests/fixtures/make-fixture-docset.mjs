@@ -4,7 +4,7 @@
 // Builds web/tests/fixtures/Fixture.docset.zip — a tiny but REAL Dash-format
 // .docset (Info.plist + a dash-schema docSet.dsidx + a Documents/ page) packed
 // into a .zip the app's own import.mjs::parseZip can read. The import spec drops
-// this onto #docsetZip and asserts the whole FS-import → docpack → OPFS → live
+// this onto #docsetZip and asserts the whole FS-import → docdb → OPFS → live
 // search path works. We zip with STORED entries (compression method 0) so no
 // deflate dependency is needed; parseZip supports both stored and deflate.
 //
@@ -25,7 +25,7 @@ const BUNDLE = 'Fixture.docset';
 // A distinctive symbol name (zealFixtureWidget) the shipped docsets never carry,
 // so the import spec can prove the NEW docset's rows entered search. `symbol`
 // lets the feed fixture below use its own distinct marker (zealFeedWidget).
-function buildDsidx(symbol = 'zealFixtureWidget') {
+function buildDsidx(symbol = 'zealFixtureWidget', extraRows = []) {
     const tmp = mkdtempSync(join(tmpdir(), 'zeal-fixture-'));
     const path = join(tmp, 'docSet.dsidx');
     const db = new DatabaseSync(path);
@@ -35,10 +35,11 @@ function buildDsidx(symbol = 'zealFixtureWidget') {
         [symbol, 'Class', 'fixture.html'],
         [`${symbol}.render`, 'Method', 'fixture.html'],
         [`${symbol}Constant`, 'Constant', 'fixture.html'],
+        ...extraRows,
     ];
     const ins = db.prepare('INSERT INTO searchIndex(name, type, path, fragment) VALUES (?,?,?,?)');
     db.exec('BEGIN');
-    for (const [name, type, p] of rows) ins.run(name, type, p, null);
+    for (const [name, type, p, frag = null] of rows) ins.run(name, type, p, frag);
     db.exec('COMMIT');
     db.exec('CREATE INDEX idx_name ON searchIndex (name COLLATE NOCASE);');
     db.close();
@@ -70,7 +71,8 @@ const FIXTURE_HTML = `<!doctype html>
 <body>
   <h1>zealFixtureWidget</h1>
   <p>An imported fixture symbol. If you can read this in the reader pane, the
-     FS-import → docpack → OPFS → packed-reader path all work.</p>
+     FS-import → docdb → OPFS → reader path all work.</p>
+  <p><a id="to-part-a" href="second.html#part-a">Part A of the second page</a></p>
   <script>
     // Minimal theme bridge (matches the host<->frame contract in app.js).
     addEventListener('message', (e) => {
@@ -82,6 +84,31 @@ const FIXTURE_HTML = `<!doctype html>
 </body>
 </html>
 `;
+
+// A second page holding TWO indexed entries, told apart only by their fragment
+// (the shape real docsets use: many symbols per page). fixture.html links to the
+// FIRST one by `second.html#part-a`, so following that link must open that
+// entry — not whichever row happens to share the path.
+const SECOND_HTML = `<!doctype html>
+<html data-theme="light">
+<head><meta charset="utf-8"><link rel="stylesheet" href="_doc.css"></head>
+<body>
+  <h2 id="part-a">zealFixturePartA</h2>
+  <p>The first anchored entry on the second page.</p>
+  <div style="height:2000px"></div>
+  <h2 id="part-b">zealFixturePartB</h2>
+  <p>The second anchored entry on the second page.</p>
+</body>
+</html>
+`;
+
+// Extra index rows for the import fixture: the two anchored entries above, and
+// one whose page the bundle does NOT ship (the reader's missing-page path).
+const FIXTURE_EXTRA_ROWS = [
+    ['zealFixturePartA', 'Section', 'second.html', 'part-a'],
+    ['zealFixturePartB', 'Section', 'second.html', 'part-b'],
+    ['zealFixtureMissing', 'Class', 'missing.html'],
+];
 
 // ── 2. A minimal ZIP writer (stored entries, correct CRC32) ────────────────────
 const CRC_TABLE = (() => {
@@ -193,12 +220,13 @@ function tar(files) {
 
 // ── 3. Assemble + write ────────────────────────────────────────────────────────
 const enc = new TextEncoder();
-const dsidx = buildDsidx();
+const dsidx = buildDsidx('zealFixtureWidget', FIXTURE_EXTRA_ROWS);
 const files = [
     { name: `${BUNDLE}/Contents/Info.plist`, data: enc.encode(INFO_PLIST) },
     { name: `${BUNDLE}/Contents/Resources/docSet.dsidx`, data: dsidx },
     { name: `${BUNDLE}/Contents/Resources/Documents/_doc.css`, data: enc.encode(DOC_CSS) },
     { name: `${BUNDLE}/Contents/Resources/Documents/fixture.html`, data: enc.encode(FIXTURE_HTML) },
+    { name: `${BUNDLE}/Contents/Resources/Documents/second.html`, data: enc.encode(SECOND_HTML) },
 ];
 
 rmSync(OUT, { force: true });

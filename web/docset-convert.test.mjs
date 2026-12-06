@@ -93,6 +93,20 @@ INSERT INTO ztoken VALUES(1,'SET','anchor',1,1);`;
     } finally { d.close(); }
 }
 
+// Documents prefix matched case-insensitively (bundle says documents/, meta says Documents).
+{
+    const b = bundle(makeDb(dashSql));
+    b.entries = b.entries.map((e) => ({ ...e, relPath: e.relPath.replace('/Documents/', '/documents/') }));
+    const d = openDocDb(sqlite3, await docsetToDocDb(sqlite3, b));
+    try { ok((await d.readFile('a/b.html')) != null, 'documents prefix: case-insensitive'); } finally { d.close(); }
+}
+
+// stripDashEntry lives here now (registry no longer converts).
+{
+    const { stripDashEntry } = await import('./docset-convert.mjs');
+    ok(stripDashEntry('<dash_entry_a=b><dash_entry_c=d>x/y.html') === 'x/y.html', 'stripDashEntry: drops a run of markers');
+}
+
 // Missing index.
 {
     let threw = null;

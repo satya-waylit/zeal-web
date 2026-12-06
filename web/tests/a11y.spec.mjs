@@ -9,9 +9,9 @@
 // and that a refactor could silently break.
 
 import { test, expect } from '@playwright/test';
-import { bootApp, search } from './helpers.mjs';
+import { installFixtures, search } from './helpers.mjs';
 
-test.beforeEach(async ({ page }) => { await bootApp(page); });
+test.beforeEach(async ({ page }) => { await installFixtures(page); });
 
 test('the search field is a combobox that owns the result listbox', async ({ page }) => {
     const q = page.locator('#q');

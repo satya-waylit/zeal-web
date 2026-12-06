@@ -7,10 +7,8 @@
 //   1. App-shell cache (precache + cache-first) so the whole app loads with no
 //      network — the "installable, fully-offline PWA" goal of M4 (SPEC §8.3).
 //   2. Docset serving: intercept fetches under the /zeal-docset/ prefix and
-//      serve the bytes straight out of OPFS. This is a prefix→path mount (a
-//      content provider with a filesystem fallback), giving the sandboxed reader
-//      <iframe> real URLs to load instead of the dev server. resolveUrl() in
-//      registry.mjs builds exactly these URLs.
+//      serve the bytes straight out of OPFS — a prefix→path mount. Each docset
+//      is one doc.docdb file; resolveUrl() in registry.mjs builds these URLs.
 //
 // The serving contract:
 //   - a single mount prefix (DOCSET_PREFIX) → an OPFS path;
@@ -24,7 +22,7 @@
 // same-origin does NOT weaken that — sandboxing is enforced by the iframe attr,
 // independent of where the bytes come from.
 
-const CACHE_VERSION = 'zeal-shell-v11';   // + tarix.mjs / vendor/indexed-tar.mjs (were missing → offline boot 504'd)
+const CACHE_VERSION = 'zeal-shell-v12';   // docdb storage: + docdb.mjs / docset-convert.mjs, − docpack / tarix
 const DOCSET_PREFIX = '/zeal-docset/';
 
 // Local development host? On localhost we serve the shell NETWORK-FIRST so an
@@ -51,15 +49,14 @@ const SHELL = [
     './opfs.mjs',
     './failures.mjs',
     './import.mjs',
-    './docpack.mjs',
+    './docdb.mjs',
+    './docset-convert.mjs',
     './feeds.mjs',
-    './tarix.mjs',
     './catalog.json',
     './styles.css',
     './manifest.webmanifest',
     './vendor/sqlite3.mjs',
     './vendor/sqlite3.wasm',
-    './vendor/indexed-tar.mjs',
     './vendor/icons/icon.svg',
     './vendor/icons/icon-192.png',
     './vendor/icons/icon-512.png',
@@ -87,6 +84,7 @@ const MIME = {
     txt: 'text/plain; charset=utf-8',
     wasm: 'application/wasm',
     dsidx: 'application/octet-stream',
+    docdb: 'application/octet-stream',
 };
 function mimeFor(path) {
     const i = path.lastIndexOf('.');
@@ -158,40 +156,9 @@ async function readOpfs(path) {
 
 // ── Docset serving ────────────────────────────────────────────────────────────
 
-// The OPFS manifest (docsets/index.json), cached. seedIndex writes it before any
-// documents stream in, so it is available for the id→bundle-path mapping the
-// origin fallback needs. Re-read on a miss (a freshly imported docset appends to
-// it), though imports write all their docs to OPFS so the fallback rarely fires.
-let manifestCache = null;
-async function docsetManifest() {
-    if (manifestCache) return manifestCache;
-    try { manifestCache = JSON.parse(new TextDecoder().decode(await readOpfs('docsets/index.json'))).docsets; }
-    catch { manifestCache = []; }
-    return manifestCache;
-}
-
-// Origin fallback for a document not yet streamed into OPFS: index-first seeding
-// makes search live before the Documents/ tree finishes copying (seedDocuments),
-// so a page opened in that window may not be in OPFS yet. Map the docset id back
-// to its dev-server bundle path via the manifest and fetch the original file.
-// Returns an ArrayBuffer, or null if unmappable / not found.
-async function fetchOriginDoc(rest) {
-    const slash = rest.indexOf('/');
-    if (slash < 0) return null;
-    const id = decodeURIComponent(rest.slice(0, slash));
-    const relPath = rest.slice(slash + 1);
-    let m = (await docsetManifest()).find((d) => d.id === id);
-    if (!m) { manifestCache = null; m = (await docsetManifest()).find((d) => d.id === id); }
-    if (!m || !m.path) return null;
-    try {
-        const res = await fetch(new URL(`${m.path}/${relPath}`, self.registration.scope));
-        return res.ok ? await res.arrayBuffer() : null;
-    } catch { return null; }
-}
-
-// Serve a /zeal-docset/<id>/<relPath> request from OPFS, falling back to the
-// origin while the background doc seed catches up. Files are served verbatim;
-// framed pages render in the platform-native font stacks from _doc.css.
+// Serve a /zeal-docset/<id>/<relPath> request from OPFS, byte-for-byte. In
+// practice that is each docset's single doc.docdb, which the registry
+// deserializes; pages are read out of it on the main thread (app.js).
 async function serveDocset(reqPath) {
     // /zeal-docset/<id>/<relPath...>  →  OPFS docsets/<id>/<relPath...>
     const rest = reqPath.slice(DOCSET_PREFIX.length);
@@ -199,21 +166,14 @@ async function serveDocset(reqPath) {
     let buf = null;
     try { buf = await readOpfs(opfsPath); }
     catch {
-        // One retry: on a first-install load the seed's OPFS writes can momentarily
-        // race a read (handle not yet visible). A short retry settles it.
+        // One retry: a just-finished OPFS write can momentarily race a read
+        // (handle not yet visible). A short retry settles it.
         try { await new Promise((r) => setTimeout(r, 60)); buf = await readOpfs(opfsPath); }
         catch { buf = null; }
     }
-    // Not in OPFS yet — serve the original from the origin (dev server) while
-    // seedDocuments() streams it in. 404 only if that also misses.
-    if (!buf) buf = await fetchOriginDoc(rest);
     if (!buf) return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
 
     const type = mimeFor(rest);
-    // Docset files are served byte-for-byte: the page's own <link href=../_doc.css>
-    // and theme bootstrap stay intact, which is what app.js's inliner expects.
-    // _doc.css uses platform-native font stacks (no @font-face), so nothing is
-    // injected here anymore.
     return new Response(buf, { headers: { 'Content-Type': type } });
 }
 
@@ -248,12 +208,9 @@ self.addEventListener('fetch', (e) => {
     // behind the stale cache.
     //
     // The fetch + cache update is kicked off synchronously (so waitUntil keeps the
-    // SW alive to finish it) and overlaps the cache lookup. Skip the raw dev-bundle
-    // tree under /docsets/ — that is background-seed traffic whose bytes belong in
-    // OPFS (served via /zeal-docset/), so shell-caching it would double-store docs.
-    const isSeedTraffic = url.pathname.includes('/docsets/');
+    // SW alive to finish it) and overlaps the cache lookup.
     const fetchAndCache = fetch(e.request).then(async (res) => {
-        if (e.request.method === 'GET' && res.ok && res.type === 'basic' && !isSeedTraffic) {
+        if (e.request.method === 'GET' && res.ok && res.type === 'basic') {
             const cache = await caches.open(CACHE_VERSION);
             await cache.put(e.request, res.clone());
         }

@@ -5,9 +5,9 @@
 // Zeal's local-HTTP-server analogue) and theme persistence.
 
 import { test, expect } from '@playwright/test';
-import { bootApp, search, results } from './helpers.mjs';
+import { installFixtures, search, results } from './helpers.mjs';
 
-test.beforeEach(async ({ page }) => { await bootApp(page); });
+test.beforeEach(async ({ page }) => { await installFixtures(page); });
 
 test('selecting a result renders the docset page in the reader frame', async ({ page }) => {
     await search(page, 'echo');

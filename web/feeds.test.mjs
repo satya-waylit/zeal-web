@@ -12,7 +12,6 @@ import { gzipSync } from 'node:zlib';
 import {
     parseDashXmlFeed, parseJsonFeed, parseFeed, normalizeFeedUrl,
     pickArchiveUrl, applyProxy, untarGz, parseTar, downloadDocsetFiles,
-    deriveTarixIndexUrl, extractTarixIndex,
 } from './feeds.mjs';
 import { collectFromFiles } from './import.mjs';
 
@@ -151,66 +150,21 @@ eq(dl.files.length, 3, 'downloadDocsetFiles extracts the archive');
 ok(phases.includes('feed') && phases.includes('download') && phases.includes('extract'),
     'progress reports feed → download → extract');
 
-// ── tarix index helpers (deriveTarixIndexUrl + extractTarixIndex) ──────────────
-eq(deriveTarixIndexUrl('https://kapeli.com/feeds/zzz/Python.tgz'),
-    'https://kapeli.com/feeds/zzz/Python.tgz.tarix', 'tarix index url = archive url + .tarix');
-
-// gzip of a buffer with the SQLite magic → returned verbatim (plain-gzip db case)
-const fakeDb = new Uint8Array(200);
-enc.encodeInto('SQLite format 3\0', fakeDb);
-const idxGz = new Uint8Array(gzipSync(Buffer.from(fakeDb)));
-const gotDb = await extractTarixIndex(idxGz);
-eq(new TextDecoder('latin1').decode(gotDb.subarray(0, 16)), 'SQLite format 3\0',
-    'extractTarixIndex returns the SQLite db from a plain gzip');
-
-// gzip of a single-entry tar wrapping the db → unwrapped
-const tarWrapped = new Uint8Array(gzipSync(Buffer.from(buildTar([{ name: 'tarixIndex.db', data: fakeDb }]))));
-const gotDb2 = await extractTarixIndex(tarWrapped);
-eq(new TextDecoder('latin1').decode(gotDb2.subarray(0, 16)), 'SQLite format 3\0',
-    'extractTarixIndex unwraps a single-entry tar');
-
-// non-gzip (a mirror soft-404 HTML page) → throws, so the caller full-extracts
-let threwSoft = false;
-try { await extractTarixIndex(enc.encode('<html>404</html>')); } catch { threwSoft = true; }
-ok(threwSoft, 'extractTarixIndex rejects non-gzip (soft-404 guard)');
-
-// downloadDocsetFiles tarix path: returns the retained archive + index, no files.
+// A feed advertising tarix is still extracted fully (the tarix index is never
+// fetched): files present, no tarix payload.
+const tarixUrls = [];
 const tarixFetch = async (url) => {
+    tarixUrls.push(url);
     if (url.endsWith('.json')) {
         return { ok: true, headers: { get: () => 'application/json' },
             text: async () => JSON.stringify({ name: 'TX', versions: ['1'], urls: ['https://x/TX.tgz'], tarix: true }) };
     }
-    if (url.endsWith('.tgz.tarix')) {
-        return { ok: true, headers: { get: () => String(idxGz.length) },
-            arrayBuffer: async () => idxGz.buffer.slice(idxGz.byteOffset, idxGz.byteOffset + idxGz.byteLength) };
-    }
     return { ok: true, headers: { get: () => String(tgz.length) },
         arrayBuffer: async () => tgz.buffer.slice(tgz.byteOffset, tgz.byteOffset + tgz.byteLength) };
 };
-const txPhases = [];
-const tx = await downloadDocsetFiles('https://x/feed.json',
-    { fetchImpl: tarixFetch, onProgress: (p) => txPhases.push(p.phase) });
-ok(tx.tarix && tx.files === undefined, 'tarix feed → { tarix } payload, no eager file list');
-ok(tx.tarix.archiveBytes[0] === 0x1f && tx.tarix.archiveBytes[1] === 0x8b
-    && tx.tarix.archiveBytes.length === tgz.length, 'tarix payload retains the (gzip) archive bytes');
-eq(new TextDecoder('latin1').decode(tx.tarix.indexBytes.subarray(0, 16)), 'SQLite format 3\0',
-    'tarix payload carries the extracted index db');
-ok(txPhases.includes('tarix-index'), 'progress reports the tarix-index phase');
-
-// tarix feed whose index 404s → falls back to a full extract (files present).
-const badIdxFetch = async (url) => {
-    if (url.endsWith('.json')) {
-        return { ok: true, headers: { get: () => 'application/json' },
-            text: async () => JSON.stringify({ name: 'TX', versions: ['1'], urls: ['https://x/TX.tgz'], tarix: true }) };
-    }
-    if (url.endsWith('.tgz.tarix')) {
-        return { ok: true, headers: { get: () => '13' }, arrayBuffer: async () => enc.encode('<html>404</html>').buffer };
-    }
-    return { ok: true, headers: { get: () => String(tgz.length) },
-        arrayBuffer: async () => tgz.buffer.slice(tgz.byteOffset, tgz.byteOffset + tgz.byteLength) };
-};
-const fb = await downloadDocsetFiles('https://x/feed.json', { fetchImpl: badIdxFetch });
-ok(!fb.tarix && Array.isArray(fb.files), 'unusable tarix index → full-extract fallback (files present)');
+const tx = await downloadDocsetFiles('https://x/feed.json', { fetchImpl: tarixFetch });
+ok(!tx.tarix && Array.isArray(tx.files) && tx.files.length === 3, 'tarix feed → full extract (files present)');
+ok(!tarixUrls.some((u) => u.endsWith('.tarix')), 'tarix feed → the .tarix index is never fetched');
 
 console.log(`\n${fail === 0 ? '✓ PASS' : '✗ FAIL'} — ${pass} passed, ${fail} failed\n`);
 process.exit(fail === 0 ? 0 : 1);

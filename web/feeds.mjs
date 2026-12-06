@@ -241,34 +241,6 @@ export async function untarGz(bytes) {
     return parseTar(await gunzip(bytes));
 }
 
-// ── tarix partial-extract ──────────────────────────────────────────────────────
-// A tarix docset keeps its compressed .tgz and serves documents from it on demand
-// (web/tarix.mjs) instead of unpacking the whole Documents/ tree. The companion
-// index lives at the archive URL + ".tarix".
-
-export function deriveTarixIndexUrl(archiveUrl) {
-    const u = new URL(archiveUrl);
-    u.pathname = u.pathname + '.tarix';
-    return u.toString();
-}
-
-const SQLITE_MAGIC = 'SQLite format 3\0';
-
-// The downloaded .tarix is gzip-compressed; inside is the SQLite tarindex db,
-// sometimes wrapped in a single-entry tar (raw/tar auto-detection), plus a
-// gzip-signature soft-404 guard. Returns the db bytes.
-export async function extractTarixIndex(downloadBytes) {
-    if (downloadBytes.length < 2 || downloadBytes[0] !== 0x1f || downloadBytes[1] !== 0x8b) {
-        throw new Error('not gzip-compressed (mirror soft-404?)');
-    }
-    const inner = await gunzip(downloadBytes);
-    const head = new TextDecoder('latin1').decode(inner.subarray(0, SQLITE_MAGIC.length));
-    if (head === SQLITE_MAGIC) return inner;        // plain gzip of the db
-    const files = parseTar(inner);                  // else: a single-entry tar
-    if (files.length) return files[0].getBytes();
-    throw new Error('tarix index archive is empty');
-}
-
 // ── Orchestration ─────────────────────────────────────────────────────────────
 // Full PWA flow: feed → metadata → archive → extract → file list. Returns the
 // extracted { files } (for collectFromFiles) plus the parsed { feedMeta } so the
@@ -286,24 +258,8 @@ export async function downloadDocsetFiles(feedUrlOrName, opts = {}) {
     onProgress({ phase: 'download', received: 0, total: feedMeta.size || 0 });
     const tgz = await downloadArchive(archiveUrl, { proxy, fetchImpl, onProgress });
 
-    // tarix partial-extract: when the feed declares tarix and its index downloads,
-    // return the retained archive + index so the caller stores the compressed bundle
-    // and serves documents on demand (web/tarix.mjs) — no Documents/ explosion. The
-    // index VERIFY (which needs sqlite) happens in the caller; any problem here or
-    // there falls back to a full extract.
-    if (feedMeta.tarix) {
-        try {
-            const indexUrl = deriveTarixIndexUrl(archiveUrl);
-            onProgress({ phase: 'tarix-index', url: indexUrl });
-            const download = await downloadArchive(indexUrl, { proxy, fetchImpl });
-            const indexBytes = await extractTarixIndex(download);
-            onProgress({ phase: 'extracted', tarix: true });
-            return { feedMeta, tarix: { archiveBytes: tgz, indexBytes } };
-        } catch (e) {
-            onProgress({ phase: 'note', message: `tarix index unavailable (${e.message}); full extract.` });
-        }
-    }
-
+    // A feed may advertise a tarix index (for partial extraction); it is ignored:
+    // every archive is extracted fully and converted to one docdb file.
     onProgress({ phase: 'extract' });
     const files = await untarGz(tgz);
     onProgress({ phase: 'extracted', files: files.length });

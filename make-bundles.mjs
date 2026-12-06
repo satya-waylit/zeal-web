@@ -1,50 +1,56 @@
 // Copyright (c) 2026 Waylit
 // SPDX-License-Identifier: MIT
 //
-// Builds REAL Dash docset bundles under web/docsets/, deterministically. This
-// replaces the spike's single synthetic docset.dsidx + path-heuristic identity:
-// each bundle is a self-contained `<Name>.docset` with its own SQLite index and
-// its own HTML Documents/ tree, exactly like a third-party docset shipped by the
-// Dash feed. Three bundles are produced to exercise both index schemas:
+// Builds the e2e test docsets: three REAL Dash docset bundles, generated
+// deterministically, then converted to docdb files by the app's own
+// docset-convert.mjs (under node, with sqlite-wasm). Output:
+//
+//   web/tests/fixtures/docdb/<id>.docdb     one file per docset
+//   web/tests/fixtures/docdb/index.json     their manifest entries
+//
+// The app ships no docs; specs install these into OPFS (helpers.mjs
+// installFixtures). Each bundle is a self-contained `<Name>.docset` with its own
+// SQLite index and HTML Documents/ tree, exactly like a third-party docset
+// shipped by the Dash feed, so both index schemas go through conversion:
 //
 //   Bash  (Dash schema)  — searchIndex(id,name,type,path,fragment) table
 //   Lua   (Dash schema)  — same
 //   Redis (ZDash schema) — normalized Core Data tables (ztoken/.../ztokentype),
-//                          NO searchIndex table. The registry builds the
-//                          `searchIndex` VIEW over these at load time — this is
-//                          the M3 key risk retired.
+//                          NO searchIndex table; docset-convert builds the
+//                          `searchIndex` VIEW over them.
 //
-// Bundle layout (real Dash):
-//   web/docsets/<Name>.docset/Contents/
+// Bundle layout (real Dash; built in a temp dir, then converted):
+//   <tmp>/<Name>.docset/Contents/
 //     meta.json                  display name, brand color, icon, schema, paths
 //     Resources/
 //       docSet.dsidx             SQLite index (node:sqlite, written here)
 //       Documents/               themed HTML referenced by searchIndex.path
 //
-// A top-level web/docsets/index.json manifest lists every bundle + its metadata;
-// the registry discovers docsets from it (no filesystem scan in the browser).
-//
-// meta.json shape (also embedded per-entry in index.json):
+// meta.json shape:
 //   {
 //     "id":       "bash",                       // stable docset id
 //     "name":     "Bash",                       // display name (rail + reader)
 //     "color":    "#4eaa25",                    // brand hue (identity dot/edge)
 //     "icon":     "B",                          // 1-char glyph for the rail dot
 //     "schema":   "dash" | "zdash",             // index schema
-//     "bundle":   "Bash.docset",                // bundle dir under web/docsets/
+//     "bundle":   "Bash.docset",                // bundle dir
 //     "index":    "Contents/Resources/docSet.dsidx",      // rel to bundle
 //     "documents":"Contents/Resources/Documents"          // rel to bundle
 //   }
 
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
+import { mkdirSync, writeFileSync, rmSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import { docsetToDocDb } from './web/docset-convert.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, 'web', 'docsets');
-rmSync(root, { recursive: true, force: true });
-mkdirSync(root, { recursive: true });
+const root = mkdtempSync(join(tmpdir(), 'zeal-bundles-'));
+const out = join(here, 'web', 'tests', 'fixtures', 'docdb');
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
 
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
@@ -551,6 +557,22 @@ function writeZDashIndex(dbPath, symbols) {
     db.close();
 }
 
+// Every file under `dir`, as { relPath, data } with '/'-joined relPaths — the
+// shape import.mjs collectFromFiles hands docsetToDocDb.
+function readTree(dir) {
+    const entries = [];
+    const walk = (d) => {
+        for (const ent of readdirSync(d, { withFileTypes: true })) {
+            const full = join(d, ent.name);
+            if (ent.isDirectory()) walk(full);
+            else entries.push({ relPath: relative(dir, full).split(sep).join('/'), data: new Uint8Array(readFileSync(full)) });
+        }
+    };
+    walk(dir);
+    return entries.sort((a, b) => a.relPath.localeCompare(b.relPath));
+}
+
+const sqlite3 = await sqlite3InitModule();
 const manifest = [];
 for (const b of BUNDLES) {
     const bundleDir = `${capitalize(b.meta.name)}.docset`;
@@ -588,14 +610,18 @@ for (const b of BUNDLES) {
         documents: 'Contents/Resources/Documents',
     };
     writeFileSync(join(contents, 'meta.json'), JSON.stringify(meta, null, 2));
-    manifest.push({ ...meta, path: `docsets/${bundleDir}` });
-    console.log(`Built ${bundleDir}  (${b.meta.schema}, ${b.symbols.length} symbols)`);
+
+    // Convert the bundle to one docdb file, exactly as an import does.
+    const bytes = await docsetToDocDb(sqlite3, { meta, entries: readTree(join(root, bundleDir)) });
+    writeFileSync(join(out, `${meta.id}.docdb`), bytes);
+    // The manifest entry opfs.installDocDb would write for it.
+    manifest.push({ id: meta.id, name: meta.name, color: meta.color, icon: meta.icon, documents: '', docdb: 1 });
+    console.log(`Built ${meta.id}.docdb  (from ${b.meta.schema}, ${b.symbols.length} symbols, ${bytes.length} bytes)`);
 }
 
-// The manifest the registry discovers docsets from. `path` is the bundle dir
-// relative to web/ (the storage backend resolves files under it — see registry).
-writeFileSync(join(root, 'index.json'), JSON.stringify({ docsets: manifest }, null, 2));
-console.log(`Wrote web/docsets/index.json  (${manifest.length} docsets)`);
+writeFileSync(join(out, 'index.json'), JSON.stringify({ docsets: manifest }, null, 2));
+rmSync(root, { recursive: true, force: true });
+console.log(`Wrote web/tests/fixtures/docdb/index.json  (${manifest.length} docsets)`);
 
 function capitalize(s) { return s[0].toUpperCase() + s.slice(1); }
 

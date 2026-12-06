@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Waylit
 // SPDX-License-Identifier: MIT
 //
-// Empty-state for the reading pane. Actual documentation is real HTML loaded
-// into a sandboxed frame (see app.js openDoc + the real .docset Documents/
-// trees produced by make-bundles.mjs, served via registry.mjs pathToUrl).
+// Resting states for the reading pane: the welcome (docs installed) and the
+// empty state (nothing installed). Actual documentation is real HTML read out of
+// each docset's docdb into a sandboxed frame (see app.js openDoc).
 
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
@@ -27,5 +27,17 @@ export function renderWelcome(total, examples, canImport = false) {
             <span><kbd>↵</kbd> open</span>
             <span><kbd>/</kbd> focus search</span>
         </div>
+    </div>`;
+}
+
+// The pane when nothing is installed: the app ships no docs, so point the user
+// at the catalog ("Browse docs" opens it — app.js handles [data-browse]).
+export function renderEmpty() {
+    return `
+    <div class="welcome empty">
+        <div class="wmark">⌕</div>
+        <h2>No docs yet</h2>
+        <p>Add documentation to start searching.</p>
+        <button class="cat-btn primary" type="button" data-browse>Browse docs</button>
     </div>`;
 }

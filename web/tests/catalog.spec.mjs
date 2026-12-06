@@ -5,7 +5,7 @@
 // installed ones (update / remove). The feed + archive hosts are stubbed with
 // page.route so the test is hermetic (no kapeli.com), but the WHOLE app path runs
 // for real: feeds.mjs parses the feed, downloads + gunzips + untars the .tgz, then
-// the SAME import pipeline FS-import uses (collectFromFiles → docpack → OPFS →
+// the SAME import pipeline FS-import uses (collectFromFiles → docdb → OPFS →
 // live registry) installs it. The fixture (Feed.docset.tgz, built by
 // make-fixture-docset.mjs) carries the distinctive symbol `zealFeedWidget`.
 
@@ -13,7 +13,7 @@ import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
-import { bootApp, search, results } from './helpers.mjs';
+import { installFixtures, search, results } from './helpers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TGZ = join(here, 'fixtures', 'Feed.docset.tgz');
@@ -44,14 +44,14 @@ test.beforeEach(async () => {
 });
 
 test('the catalog dialog opens and lists available docsets', async ({ page }) => {
-    await bootApp(page);
+    await installFixtures(page);
     await expect(page.locator('#catalog')).toBeHidden();
     await page.locator('#getDocsets').click();
     await expect(page.locator('#catalog')).toBeVisible();
     // Entries come from catalog.json.
     await expect(page.locator('#catalogBody')).toContainText('Python 3');
     await expect(page.locator('#catalogBody')).toContainText('Browse catalog');
-    // The seeded docsets show under "Installed".
+    // The installed docsets show under "Installed".
     await expect(page.locator('#catalogBody')).toContainText('Bash');
     // Close (the header button; the backdrop also closes but sits behind the card).
     await page.locator('#catalog button[data-close]').click();
@@ -60,7 +60,7 @@ test('the catalog dialog opens and lists available docsets', async ({ page }) =>
 
 test('installing from a feed URL downloads, extracts, and adds it live', async ({ page }) => {
     await stubFeed(page);
-    await bootApp(page);
+    await installFixtures(page);
     await expect(page.locator('#docsetList .rail-item')).toHaveCount(3);
 
     await page.locator('#getDocsets').click();
@@ -83,7 +83,7 @@ test('installing from a feed URL downloads, extracts, and adds it live', async (
 
 test('removing an installed docset deletes it from the rail and search', async ({ page }) => {
     await stubFeed(page);
-    await bootApp(page);
+    await installFixtures(page);
 
     // Install first (via the catalog), then remove it.
     await page.locator('#getDocsets').click();

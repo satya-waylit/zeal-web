@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Playwright integration suite for the web spike. Where fuzzy.test.mjs and
-// docpack.test.mjs prove the search core in isolation (node), this drives the
+// docdb.test.mjs prove the search core in isolation (node), this drives the
 // REAL app in a real browser end-to-end: OPFS seeding, the zealScore query over
 // sqlite-wasm, the Service-Worker reader, facet filters, keyboard nav, theme
 // persistence, and FS-import of a docset. It is the web analogue of an

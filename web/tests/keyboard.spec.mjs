@@ -5,9 +5,9 @@
 // known for, here over the web result list.
 
 import { test, expect } from '@playwright/test';
-import { bootApp, search, results } from './helpers.mjs';
+import { installFixtures, search, results } from './helpers.mjs';
 
-test.beforeEach(async ({ page }) => { await bootApp(page); });
+test.beforeEach(async ({ page }) => { await installFixtures(page); });
 
 test('"/" focuses the search field from anywhere', async ({ page }) => {
     await page.locator('body').click();          // move focus off the input
