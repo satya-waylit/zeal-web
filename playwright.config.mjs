@@ -36,8 +36,10 @@ function resolveChromium() {
         .filter((d) => d.startsWith('chromium-'))
         .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
     for (const b of builds) {
-        const exe = join(base, b, 'chrome-linux', 'chrome');
-        if (existsSync(exe)) return exe;
+        for (const dir of ['chrome-linux', 'chrome-linux-arm64']) {
+            const exe = join(base, b, dir, 'chrome');
+            if (existsSync(exe)) return exe;
+        }
     }
     return undefined;
 }
