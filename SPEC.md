@@ -3,16 +3,16 @@
 
 # Zeal Web — Specification
 
-Status: **build — M0–M8 landed** · the full local-first app is built and verified:
-search core + UI (M0–M2), real multi-docset registry incl. the ZDash view path +
-sandboxed reader (M3), installable offline PWA with OPFS + Service Worker + local
-fonts (M4), docset acquisition — **both** filesystem import (M5) **and** in-app
-feed download + catalog with `.tgz` extraction in the browser (M8, §9.2) — plus
-**docset lifecycle** (update / remove, M8), the result-preserving search
-pre-filter (M6), and an Electron wrapper scaffold (M7). This is no longer a spike;
-the architecture is complete. Remaining work is **product**, not architecture —
-real-docset breadth, CI, failure UX, accessibility, licensing — tracked in
-[ROADMAP.md](./ROADMAP.md). See the roadmap below (§11) for per-milestone status.
+Status: **build — M0–M13 landed** · the full local-first app is built and verified:
+search core + UI (M0–M2), real multi-docset registry (M3), installable offline PWA with
+OPFS + Service Worker (M4), the result-preserving search pre-filter (M6), failure UX and
+a first accessibility pass (M10–M11). As of **M13** docs are **one SQLite file per doc
+version** (docdb), acquired two ways: a **versioned catalog** built by a CI pipeline from
+DevDocs scrapers and published to R2, and **local `.docset`/`.zip` import** converted to
+docdb (§9). The earlier Kapeli-feed download, tarix reader, CORS-proxy setting,
+first-run seeding and Electron shell were removed in M13; their milestones below are
+kept as history. Remaining work is **product** — see [ROADMAP.md](./ROADMAP.md). See
+the roadmap below (§11) for per-milestone status.
 
 ## 1. Purpose & motivation
 
@@ -32,12 +32,11 @@ the storage/shell layer (§8) and acquisition (§9).
 ### Decisions taken (by the user)
 - **Global hotkey is not a priority.** Removes the single biggest native-shell
   dependency, so the **pure-PWA path is the primary target.**
-- **Shell:** **PWA now, Electron later.** Ship as an installable PWA; add an
-  Electron wrapper afterward to recover filesystem download (no CORS), tray, and
-  optional hotkey. The same web core runs in both (§10).
-- **Acquisition:** **both paths, FS-import first.** Ship File System Access
-  import into OPFS first (fully local, no server); add feed download afterward
-  (via the Electron shell, or a CORS proxy for the PWA) (§9).
+- **Shell:** **PWA only.** (An Electron wrapper was built in M7 and removed in M13;
+  the tray and global hotkey went with it. See §10.)
+- **Acquisition:** **a versioned catalog plus local import.** Docs we build in CI
+  are published to R2 and installed from an in-app catalog; any Dash/ZDash
+  `.docset` can still be imported from disk (§9).
 - **UI:** three-pane, Dash-style. The user prefers Dash over devdocs.io.
 - **Theme:** light + dark with a toggle (respects OS).
 
@@ -48,10 +47,11 @@ the storage/shell layer (§8) and acquisition (§9).
 - Preserve fuzzy search ranking behaviour bit-for-bit (the `zealScore` function).
 - A fast, keyboard-driven, good-looking three-pane UI that beats the current one.
 - Offline-first: no network needed to search or read installed docsets.
-- Installable as a PWA; optionally wrappable in a native shell later.
+- Installable as a PWA.
 
 **Non-goals (for now)**
-- Global hotkey, system tray, OS-level integration.
+- Global hotkey, system tray, OS-level integration, a desktop shell.
+- Zeal/Dash compatibility of the *installed* format (import of `.docset` is kept).
 - Editing/authoring docsets.
 - Exact visual parity with native Qt; we want a *better* UI, not a clone.
 - Multi-window management (Zeal's `WindowManager`).
@@ -69,25 +69,32 @@ the storage/shell layer (§8) and acquisition (§9).
 │  ├─ sqlite-wasm  (the .dsidx, opened read-mostly)             │
 │  └─ zealScore UDF = fuzzy.mjs (fzy port)                      │
 ├──────────────────────────────────────────────────────────────┤
-│ Storage / serving                          [BUILT — M4, §8]   │
-│  ├─ OPFS: docset files + .dsidx persisted across reloads      │
-│  └─ Service Worker: serves docset files from OPFS (host fetch)│
+│ Storage / serving                    [BUILT — M4/M13, §8]     │
+│  ├─ OPFS: one docdb file per doc version, persisted           │
+│  └─ Service Worker: serves doc files from OPFS (host fetch)   │
 ├──────────────────────────────────────────────────────────────┤
-│ Acquisition                          [BOTH BUILT — M5/M8]     │
-│  ├─ FS-import: pick a .docset folder → copy into OPFS    §9.1 │
-│  ├─ feed download + .tgz extract (CORS proxy/Electron)   §9.2 │
-│  └─ lifecycle: update (re-download) · remove (OPFS+reg)  §9.3 │
+│ Acquisition                          [BUILT — M5/M13, §9]     │
+│  ├─ catalog: versioned catalog.json on R2 → download docdb    │
+│  ├─ local import: .docset folder / .zip → convert → docdb     │
+│  └─ lifecycle: enable · update (opt-in) · remove        §9.3  │
+├──────────────────────────────────────────────────────────────┤
+│ Pipeline (CI, outside the app)                   [M13, §9.4]  │
+│  └─ DevDocs scrapers + overlay → docdb files → R2             │
 └──────────────────────────────────────────────────────────────┘
 ```
 
 The seam that makes this work: Zeal already serves docset pages over a **local
 HTTP server** (`cpp-httplib`) because Chromium refuses `file://` for some
 content. That server maps 1:1 onto a **Service Worker** serving from OPFS in the
-PWA, and onto an `app://` secure origin in the Electron shell — both reached
-through the registry's single `resolveUrl` indirection, so the renderer is
-swappable behind that one seam.
+PWA, reached through the registry's single `resolveUrl` indirection, so the
+renderer is swappable behind that one seam.
 
 ## 4. Data model
+
+Installed docs are **docdb** files (§8): one SQLite database per doc version with
+`meta(key,value)`, a Dash-shaped `searchIndex(id,name,type,path,fragment)` and
+`files(path,body)` holding every page gzipped. The fuzzy query runs over it
+unchanged. The two shapes below are what **local import** accepts and converts.
 
 A Dash docset is a bundle:
 
@@ -97,12 +104,11 @@ Name.docset/Contents/Resources/
   Documents/        # the actual HTML/CSS/JS, referenced by searchIndex.path
 ```
 
-Two index schemas, both handled:
+Two index schemas, both handled (at import time, by `web/docset-convert.mjs`):
 - **Dash:** a `searchIndex(id, name, type, path[, fragment])` table directly.
 - **ZDash** (Apple Core Data): normalized `ztoken` / `ztokenmetainformation` /
-  `zfilepath` / `ztokentype` tables. The registry creates a `searchIndex` **view**
-  over them (a join along the Core Data foreign keys). That `CREATE VIEW` is plain
-  SQL and runs on sqlite-wasm unchanged.
+  `zfilepath` / `ztokentype` tables. Import flattens them into a plain Dash-style
+  `searchIndex` (a join along the Core Data foreign keys), so docdb has one shape.
 
 ### SQLite feature footprint (why the port is safe)
 Zeal uses a deliberately small slice of SQLite — all of it core:
@@ -207,7 +213,7 @@ symbol count, and the theme toggle. Responsive: collapses to 2 panes < 860px,
 - **In-content navigation:** `a[data-path]` cross-links are intercepted **inside
   the frame** and forwarded host-ward as `{kind:'navigate',path}`; the host
   drives result selection + navigation. Our generated pages bake this bridge in
-  (`make-bundles` BOOTSTRAP); **real docsets carry no bridge**, so the reader
+  (`make-bundles` BOOTSTRAP); **DevDocs pages and real docsets carry no bridge**, so the reader
   injects a generic one that also resolves plain relative `href`s (no `data-path`)
   to a Documents-relative path and scrolls to the symbol's fragment anchor.
 - **Fragments:** `searchIndex.fragment` appends `#anchor`; exercised by the real
@@ -220,44 +226,39 @@ symbol count, and the theme toggle. Responsive: collapses to 2 panes < 860px,
 > cannot serve a *different* origin anyway. So the **host** (which the SW does
 > control) fetches the page from OPFS and hands the bytes to the isolated frame
 > via `srcdoc`. Isolation is identical to a cross-origin frame; the bridge is the
-> three message shapes above and is stable across the PWA and Electron shells.
+> three message shapes above and is stable.
 
-### Docset bundles (real — M3)
-`make-bundles.mjs` generates real `.docset` bundles under `web/docsets/`
-(`<Name>.docset/Contents/{meta.json, Resources/{docSet.dsidx, Documents/}}`) plus
-the `index.json` manifest: **Bash** and **Lua** (Dash schema) and **Redis**
-(ZDash / Core Data schema — no `searchIndex` table; the registry creates the
-compatibility view over the Core Data tables). Pages are themed HTML with the inline theme/nav
-bootstrap, cross-links, and fragment anchors. This is the production layout —
-filesystem import (§9) and Electron download (§10) write the **same** structure;
-adding a docset is data, not a pipeline change. (The spike's `make-docs.mjs` /
-`web/docs/` single-index corpus remains on disk but is no longer loaded.)
+### Test fixtures (`make-bundles.mjs`)
+`make-bundles.mjs` builds **test fixtures only**: Bash and Lua (Dash schema) and
+Redis (ZDash / Core Data schema) as docdb files, via the same converter local import
+uses, so both input schemas stay exercised. The app ships and seeds no docs. (The
+spike's `make-docs.mjs` / `web/docs/` corpus remains on disk but is not loaded.)
 
 ## 8. Offline shell (built — M4)
 
 What turned "spike served by Python" into an installable, fully-offline PWA.
 
-1. **OPFS storage** (`web/opfs.mjs`). Each docset's bundle (`Contents/Resources/
-   Documents/` tree + `docSet.dsidx` bytes + `meta.json`) is persisted in the
-   Origin Private File System, keyed by docset id, mirroring the bundle layout.
-   On first run OPFS **seeds itself** from the bundles shipped at `web/docsets/`
-   (fetch `index.json` + files → write to OPFS); later loads read OPFS only and
-   need no network. Persistent storage is requested via
-   `navigator.storage.persist()`. **Topology decision:** the registry reads each
-   `.dsidx` *bytes* from OPFS and `sqlite3_deserialize`s them in memory, so the
-   ZDash `CREATE VIEW` runs in-memory with **no OPFS write** and no writer Worker
-   — simpler than the OPFS-VFS path the spec originally sketched, and sufficient
-   because the index is read-mostly. `opfs.mjs` still exposes the single write
-   primitive (`writeFile` / `importDocset`) used by FS-import (§9).
+1. **OPFS storage** (`web/opfs.mjs`, `web/docdb.mjs`). Each installed doc version is
+   one file, `docsets/<id>/doc.docdb`, plus an entry in `docsets/index.json`
+   (`opfs.installDocDb`; the manifest is written last, so a crash never lists a
+   missing file, and replacing keeps the old file until the new one is swapped in).
+   **docdb** is one SQLite database: `meta` (incl. `format`), `searchIndex`, and
+   `files(path, body)` with each page **gzipped** (decompressed on read). The app
+   starts empty; nothing is seeded. Installs from an older build (manifest entries
+   without `docdb`) are removed once at boot by `opfs.clearLegacy`, with a one-time
+   notice asking the user to re-add them from the catalog. Persistent storage is
+   requested via `navigator.storage.persist()`. The registry reads each docdb's
+   bytes from OPFS and `sqlite3_deserialize`s them in memory, so there is no OPFS
+   write path at query time and no writer Worker.
 2. **Service Worker** (`web/sw.js`). Intercepts `/zeal-docset/<id>/...` and serves
-   files from OPFS — the direct analogue of a local HTTP server (a
+   files out of the docdb in OPFS — the direct analogue of a local HTTP server (a
    prefix→path mount, content-provider fallback, case-insensitive resolution,
    per-extension `Content-Type`). `resolveUrl` (the registry seam) now returns
    these SW URLs. The reader is served by the **host fetching through the SW**,
    not the frame pointing at a SW URL — because a SW is disabled inside a
    sandboxed frame (see §7's `srcdoc` note).
 3. **App-shell caching.** `sw.js` precaches the app (`index.html`, `app.js`,
-   `registry.mjs`, `fuzzy.mjs`, `search.mjs`, `content.js`, `styles.css`,
+   `registry.mjs`, `fuzzy.mjs`, `search.mjs`, `docdb.mjs`, `catalog.mjs`, `config.mjs`, `content.js`, `styles.css`,
    `vendor/sqlite3.*`, icons, manifest), cache-first, versioned with
    old-cache cleanup on `activate`. **No fonts are shipped** — the app uses the
    platform-native font stacks (`--font-sans`/`--font-mono` in `styles.css`),
@@ -269,93 +270,65 @@ Resolved along the way: OPFS eviction → `persist()` requested + reported; quot
 UX surfaced in the load stat. Still open: behavior under hard storage pressure on
 large real docsets (§14).
 
-## 9. Docset acquisition — both paths built (FS-import M5, feed download M8)
+## 9. Docset acquisition — catalog + local import (M13)
 
-A docset feed (XML/JSON) lists `.tgz` archives; the app downloads, extracts, and
-installs one (the feed carries `feed_url` and a `tarix` partial-extract flag).
-Both paths are now built, and both funnel into **one** install
-pipeline (`import.mjs` `collectFromFiles` → `docpack` → OPFS → live registry), so
-a downloaded docset and a folder-imported one are byte-identical on disk:
+Two paths, **one install** (`opfs.installDocDb` → live `registry.addDocset`), so a doc
+installed either way is the same single file on disk.
 
-1. **FS-import — built** (`web/import.mjs`). **File System Access API**
-   (`showDirectoryPicker`) with a `<input webkitdirectory>` fallback for
-   Firefox/Safari. The user picks a `.docset` folder; we locate the bundle root
-   (the dir containing `Contents/Resources/docSet.dsidx`, tolerant of nesting),
-   read every file, derive metadata (existing `meta.json` → else parse
-   `Info.plist` for `CFBundleName`/`CFBundleIdentifier` → else folder name; brand
-   color from the bundle or a deterministic hash; icon if present), write into
-   OPFS via `opfs.importDocset` + append to `index.json`, then **add it live**
-   (`registry.addDocset` opens the new `.dsidx` and merges it) — the docset
-   appears in the rail and search with **no reload**, and **persists** across
-   reloads (served from OPFS via the SW, no SW change needed). Fully local, no
-   server, no CORS. Verified incl. the `Info.plist` path and duplicate-id
-   handling.
-2. **Feed download — built** (`web/feeds.mjs`, M8). Runs the feed →
-   `.tgz` → extract → install flow **in the browser**: parse a Dash XML or JSON
-   feed, download the archive (streaming
-   progress), **gunzip via the platform `DecompressionStream` + a ustar/GNU/pax
-   `tar` parser**, and hand the extracted files to the same `collectFromFiles`
-   pipeline FS-import uses. **CORS is the blocker** in the PWA and is handled by a
-   user-configurable **proxy** (stored per-origin, edited in the catalog dialog;
-   `applyProxy` rewrites feed + archive URLs through it). The **Electron shell**
-   (§10, `electron/feeds.js`) does the same CORS-free with a node `tar`. An
-   **in-app catalog** (`web/catalog.json` — a starter list of real Dash feeds)
-   drives browse + one-click install, plus add-by-feed-URL. The `tarix`
-   partial-extract optimisation is **now built** (`web/tarix.mjs`, an
-   implementation of the tarix archive format): a `tarix`-flagged feed downloads the
-   `.tgz` + its `<archive>.tarix` index, **verifies** the index against the archive
-   and — if usable — stores ONLY the metadata (the `.dsidx` the registry searches)
-   plus the retained compressed archive, then serves each document **on demand**
-   straight from the archive (seek → raw-inflate one record → tar-entry), so a
-   tarix docset costs ~its download size in OPFS instead of the exploded tree. An
-   unusable/absent index falls back to a full extract (verify-or-full-extract).
-   Verified: `web/feeds.test.mjs` (37 unit) +
-   `web/tarix.test.mjs` (8 unit: real flush-point fixture, random-access round-trip,
-   verify + tamper-fallback) + `web/tests/catalog.spec.mjs` (3 e2e) +
-   `web/tests/tarix.spec.mjs` (2 e2e: install → search → read, with a storage proof
-   that Documents are NOT extracted).
+### 9.1 Versioned catalog
+`web/catalog.mjs` fetches `catalog.json` from `catalogUrl()` (`web/config.mjs`:
+`DEFAULT_CATALOG_URL`, which is `''` until the R2 bucket's public URL is set, overridden
+by `localStorage['zeal-catalog-url']`). The catalog dialog (the existing 560px dialog)
+shows **one row per doc with one chip per version**. A chip enables a version
+(downloads one `.docdb`, verified against the catalog), disables it, or shows
+"update available" when a republished build exists. Updates are never automatic and
+the installed copy keeps working until the user updates. Each chip shows its download
+size, and the app checks `navigator.storage.estimate()` before downloading and warns
+when storage is too low. An "Installed" section lists everything on the device,
+including locally imported docs. A failed download leaves the version disabled with a
+retry. With no catalog (or offline) the dialog says it can't reach the catalog;
+installed docs and local import still work.
 
-### 9.3 Docset lifecycle — update / remove (built, M8)
-Install-only was a leak, not a lifecycle. **Remove** (`opfs.removeDocset` deletes
-the id-keyed OPFS subtree + rewrites the manifest; `registry.removeDocset` drops
-the live docset, purges its path keys, and closes the SQLite connection) and
-**update** (re-download from the stored `feed_url` and re-import in place — same
-id, so `importDocsetPacked` overwrites and `registry.addDocset` replaces) are both
-live (no reload). The manage dialog surfaces both with a two-click-confirm Remove,
-plus origin-wide storage usage (`navigator.storage.estimate`). The bundle layout
-is shared with FS-import + Electron, so a docset installed by any path is managed
-by all of them.
+Search covers **every enabled version**. Each version is its own rail entry labelled
+"<name> <version>", and results show a `.ver` badge when a doc has several installed.
 
-## 10. Shell: PWA now, Electron later
+### 9.2 Local import
+`web/import.mjs` — File System Access API (`showDirectoryPicker`) with an
+`<input webkitdirectory>` fallback, plus a dropped or picked `.zip`. It locates the
+bundle root (the dir containing `Contents/Resources/docSet.dsidx`), derives metadata
+(`meta.json` → `Info.plist` → folder name), and `web/docset-convert.mjs` converts it
+(**Dash or ZDash**; ZDash is flattened to a Dash-style index) into a docdb, which is
+installed and added live with no reload. Fully local, no network, no CORS.
 
-| Option | Chromium currency | RAM/startup | Hotkey/tray | Download CORS | Status |
-|--------|------------------|-------------|-------------|---------------|--------|
-| **Pure PWA** | always current | best (no bundled engine) | ✗ | needs proxy / FS import | **primary (M4)** |
-| **Electron** | bundled, tracks stable | no win vs Qt | ✓ | none | **chosen wrapper (M7)** |
-| **Tauri** (system webview) | OS webview (WebKitGTK on Linux) | best native | ✓ | none | alternative |
+### 9.3 Lifecycle — enable / update / remove
+**Remove** (`opfs.removeDocset` + `registry.removeDocset`: deletes the OPFS subtree,
+rewrites the manifest, closes the SQLite connection) and **update** (re-download the
+catalog's current build and `installDocDb` over it) are both live. Storage usage is
+shown in the dialog.
 
-With the global hotkey de-prioritised, the **pure PWA is the primary target**
-(M4) and the default way to run Zeal Web. An **Electron wrapper** follows (M7) to
-recover feed download (no CORS), system tray, and optional hotkey for users who
-want the desktop-native experience. Electron is chosen over Tauri for
-rendering consistency (bundled Chromium behaves identically across platforms,
-matching the PWA's test target) and ecosystem maturity, accepting that it gives
-no RAM/startup win over Qt; **Tauri remains a lighter alternative** if those
-costs dominate. The same web core runs in all three — the shell only adds
-filesystem/download, tray, and hotkey.
+### 9.4 The build pipeline (`pipeline/`)
+All scraping and conversion happens in CI, never in the browser.
+`.github/workflows/docsets.yml` runs weekly and on manual dispatch: it checks out
+`freeCodeCamp/devdocs`, runs its scrapers (plus our **overlay** scrapers in
+`pipeline/overlay/` for docs DevDocs lacks, e.g. `crispy_forms`) per the recipes in
+`pipeline/docs.json`, repacks each doc version into a docdb (`devdocs-to-docdb.mjs`,
+reusing `web/docdb.mjs`), builds `catalog.json`, and uploads to Cloudflare R2
+(`r2.mjs`): a public bucket with `catalog.json` and `docs/`, and an optional private
+bucket for raw archives. **Version rules** (`versions.mjs`): a version is the
+project's own `major` or `minor` series (or `none` for a single rolling doc); bug-fix
+releases fold in and republish in place; the catalog keeps the newest 3 plus any
+version still supported per endoflife.date. A scraper that fails is skipped and
+reported; it never fails the whole run. Each page keeps DevDocs' own attribution
+block, so upstream credit and license travel inside each file. See
+[`pipeline/README.md`](./pipeline/README.md).
 
-**M7 scaffold (`electron/`, built).** A runnable Electron structure that loads
-the existing `web/` app and adds what the PWA can't: CORS-free feed download +
-`tar` extraction (`feeds.js`, parsing the Dash feed fields and handling the
-archive strip/traversal), a system tray, and an *optional*
-global hotkey (off by default, per the de-prioritisation). **Key decision:** the
-renderer is served from a registered `app://zeal` **secure custom origin** (not
-`file://`, which is not a secure context and would break OPFS + the Service
-Worker) — the Electron analogue of the SW / Zeal's `HttpServer`. Both shells
-share one docset-bundle layout, so a docset installed by either reads in the
-other. Secure IPC defaults throughout (contextIsolation on, nodeIntegration off,
-sender-origin checks). Deps are declared but not installed (no network here); the
-JS passes `node --check`, full `npm start` needs `npm install` + a display.
+## 10. Shell: PWA only
+
+The app is a pure installable PWA. An Electron wrapper (M7) was built to recover
+CORS-free feed download, a tray and an optional hotkey; with the feed path gone
+(§9) it no longer earned its keep and was removed in M13. Users who relied on the tray
+or global hotkey lose them; the installed PWA replaces the desktop app. Tauri (system
+webview) remains an option if a native shell is ever wanted again.
 
 ## 11. Roadmap
 
@@ -379,7 +352,7 @@ Build (landed):
   (`search.mjs`), wired into the registry query; **5–7× on typical queries**,
   byte-identical (`bench.mjs`). Native-`zealScore` custom build documented
   (`web/PERF.md`) as the deferred option for the short-query worst case.
-- **M7 — Electron wrapper** ✅ scaffold (`electron/`) — `app://` secure-origin
+- **M7 — Electron wrapper** ✅ *(historical; removed in M13)* scaffold (`electron/`) — `app://` secure-origin
   renderer, CORS-free feed download + extract, tray, optional hotkey. Now run
   end-to-end (headless via `xvfb` + Playwright `_electron`): boots the web core
   under `app://` with the SW + OPFS backend live. First run fixed two scaffold
@@ -390,7 +363,7 @@ Build (landed):
   passed as the `feeds.mjs` `fetchImpl`, so the in-app catalog installs feeds with
   no proxy through the SAME OPFS pipeline as the PWA. Tested: opt-in
   `tests/electron-smoke.spec.mjs` (2 e2e: boot + native feed install via loopback).
-- **M8 — Acquisition complete + lifecycle** ✅ feed download in the browser
+- **M8 — Acquisition complete + lifecycle** ✅ *(historical; feed path removed in M13)* feed download in the browser
   (`feeds.mjs`: feed parse + `.tgz` extract), the in-app catalog + add-by-URL +
   CORS-proxy setting (`app.js`, `catalog.json`), and docset update / remove
   (`opfs.removeDocset` + `registry.removeDocset`). The §9.2 gap the spike left
@@ -424,7 +397,7 @@ Build (landed):
   checks) parses the `styles.css` tokens and asserts WCAG AA on every surface;
   `--ink-3` was retuned to clear 4.5:1 in both themes. Tested: `tests/a11y.spec.mjs`
   (5 e2e) + the contrast unit. Remaining: real-screen-reader (AT) verification.
-- **M12 — Tarix partial-extract** ✅ the tarix optimisation (§9.2, an
+- **M12 — Tarix partial-extract** ✅ *(historical; removed in M13)* the tarix optimisation (§9.2, an
   implementation of the tarix archive format) built in the web core
   (`web/tarix.mjs`): a `tarix`-flagged feed downloads the `.tgz` + `<archive>.tarix`
   index, verifies the index against the archive, stores ONLY the metadata + the
@@ -436,12 +409,34 @@ Build (landed):
   `feeds.test.mjs` (+ index helpers), `tests/tarix.spec.mjs` (2 e2e: install →
   search → read with a not-extracted storage proof).
 
+- **M13 — Self-built docs: DevDocs pipeline, docdb, versioned catalog** ✅ replaced
+  the Kapeli-feed path. (Numbered M13 because M12 above is the tarix work this
+  supersedes.) **Removed:** feed parsing and the in-browser `.tgz` extract, the tarix
+  reader, the CORS-proxy setting and add-by-URL, first-run seeding of
+  Bash/Lua/Redis, the docpack store, and the Electron shell with its smoke test.
+  **Added:** the docdb single-file format (`web/docdb.mjs`); `opfs.installDocDb` and a
+  one-time legacy-clear notice; local import converted to docdb for Dash and ZDash
+  (`web/docset-convert.mjs`); the versioned catalog (`web/catalog.mjs`,
+  `web/config.mjs`) with a one-row-per-doc dialog, version chips, update state, sizes
+  and a storage check; multi-version search with `<name> <version>` labels and a
+  `.ver` badge; and the `pipeline/` build (recipes, version rules, catalog model,
+  DevDocs→docdb, R2 upload, `build.mjs`) with two workflows, `test.yml` (unit + e2e on
+  PRs and main) and `docsets.yml` (weekly scrape + upload). The catalog fixtures are
+  generated at pretest; the package manager is pnpm. **Risks carried:** DevDocs scrapers
+  read live sites, so a redesign or outage breaks that doc until fixed; DevDocs is a
+  moving upstream (pinning trades scraper fixes for stability); docdb files are larger
+  than `.tgz` (per-page gzip keeps downloads reasonable); users with older installs lost
+  them at the update; the tray and global hotkey are gone. Tested:
+  `docdb.test.mjs`, `catalog.test.mjs`, `docset-convert.test.mjs`, the `pipeline/test/`
+  suites, `tests/catalog.spec.mjs`, `tests/legacy.spec.mjs`.
+
 Next — **product, not architecture** (full plan in [ROADMAP.md](./ROADMAP.md)):
 - **Real-docset breadth — finish the sweep** — the machinery is built and proven
   (M9); run the rest of the top docsets through and fix the long tail (50k+
   symbols → revisit perf + OPFS quota); pick the theme-bridge policy for arbitrary
   docset CSS (§14).
-- **CI** — run `test:unit` + `test:e2e` on every push; harden the one flaky e2e.
+- **Point the app at the real catalog** — create the R2 bucket, set
+  `DEFAULT_CATALOG_URL`, and verify the first CI scrape (see ROADMAP).
 - **Accessibility — verify with real AT** — the ARIA wiring + AA contrast landed
   (M11); what remains is confirming the lived screen-reader experience (NVDA/
   VoiceOver) and the mid-session recovery prompts shared with the failure-UX work.
@@ -457,10 +452,9 @@ Next — **product, not architecture** (full plan in [ROADMAP.md](./ROADMAP.md))
 | `fuzzy.mjs` · `web/fuzzy.mjs` | `zealScore` — JS implementation of the fzy matcher (MIT). node + browser. |
 | `fuzzy.test.mjs` | 72-assertion oracle vs fzy's documented properties. |
 | `search-node.mjs` · `validate-wasm.mjs` | Native + sqlite-wasm parity harnesses. |
-| **Docsets (M3)** | |
-| `make-bundles.mjs` | Builds the real `.docset` bundles + `index.json` (Dash + ZDash). |
-| `web/docsets/**` | The 3 generated bundles (Bash, Lua, Redis) + manifest. |
-| `web/registry.mjs` | Multi-docset registry, ZDash view, fuzzy query, `resolveUrl` seam. |
+| **Docs & fixtures** | |
+| `make-bundles.mjs` | Builds the Bash/Lua (Dash) + Redis (ZDash) docdb **test fixtures**. |
+| `web/registry.mjs` | Multi-version registry, fuzzy query, `resolveUrl` seam. |
 | **App / UI (M1–M2)** | |
 | `web/index.html` | App shell (local fonts, manifest, SW registration). |
 | `web/app.js` | Search wiring, UI, facets, sandboxed reader, theme bridge. |
@@ -470,48 +464,43 @@ Next — **product, not architecture** (full plan in [ROADMAP.md](./ROADMAP.md))
 | `web/a11y-contrast.test.mjs` | Contrast audit (M11): parses `styles.css` tokens, asserts WCAG AA (52 checks, both themes). |
 | `web/styles.css` | Design system + tokens; platform-native font stacks (no web fonts). |
 | **Offline shell (M4)** | |
-| `web/sw.js` | Service Worker: app-shell precache + serve docsets from OPFS. |
-| `web/opfs.mjs` | OPFS storage: seed, read, the `writeFile`/`importDocset` primitive. |
+| `web/sw.js` | Service Worker: app-shell precache + serve docs from OPFS. |
+| `web/docdb.mjs` · `web/docdb.test.mjs` | The single-file docdb format and its tests. |
+| `web/opfs.mjs` | OPFS storage: `installDocDb`, `clearLegacy`, remove, estimate. |
 | `web/manifest.webmanifest` · `web/vendor/icons/**` | PWA manifest + icons. |
 | `web/vendor/sqlite3.*` | Vendored sqlite-wasm. |
-| **Acquisition (M5/M8)** | |
-| `web/import.mjs` | FS-import: picker + traversal + plist parse + zip → OPFS; the shared install pipeline (`collectFromFiles`). |
-| `web/feeds.mjs` | Feed download: Dash XML/JSON parse, archive download, `.tgz` extract (gunzip + tar), CORS proxy, tarix index download/extract. |
-| `web/tarix.mjs` | Tarix partial-extract reader (implements the tarix archive format): seek → raw-inflate one record → tar-entry; sqlite-wasm index + OPFS random-access glue. |
-| `web/catalog.json` | Starter docset catalog (real Dash feeds) for the in-app browse/install UI. |
-| `web/feeds.test.mjs` | 37 unit tests: feed parse + tar.gz round-trip + tarix index helpers. |
-| `web/tarix.test.mjs` | 8 unit tests: real flush-point fixture, random-access round-trip, verify + tamper-fallback. |
-| `web/tests/fixtures/make-tarix-fixture.mjs` | Builds a real tarix `.tgz` (stored-block restart points) + SQLite `tarindex`. |
-| `web/tests/catalog.spec.mjs` | E2e: open catalog, install-from-feed (stubbed), remove. |
-| `web/tests/tarix.spec.mjs` | E2e: install a `tarix` feed → search → read a page served from the archive; proves Documents are not extracted. |
-| `web/tests/real-docset.spec.mjs` | E2e (M9): a real Django docset — import, search, asset inlining, injected bridge, cross-link nav. Skips if the fixture is absent. |
+| **Acquisition (M5/M13)** | |
+| `web/import.mjs` | Local import: picker + traversal + plist parse + zip → install pipeline. |
+| `web/docset-convert.mjs` · `.test.mjs` | `.docset` (Dash/ZDash) → docdb conversion. |
+| `web/catalog.mjs` · `web/config.mjs` · `web/catalog.test.mjs` | Versioned catalog: load, rows, chip states, download + verify; catalog URL config. |
+| `web/tests/catalog.spec.mjs` · `legacy.spec.mjs` | E2e: catalog install/update/remove; legacy-clear notice. |
+| `web/tests/fixtures/make-catalog-fixtures.mjs` | Generates the catalog fixtures at pretest. |
+| `web/tests/real-docset.spec.mjs` | E2e (M9): a real Django docset via local import. Skips if the fixture is absent. |
 | `web/tests/failure-ux.spec.mjs` | E2e (M10): degraded mode (SW removed) — limited-mode banner, read-only search, refused import, dismiss. |
 | `web/tests/a11y.spec.mjs` | E2e (M11): combobox/listbox search, toggle-button facets, labelled landmarks, catalog focus trap + return-focus. |
+| **Pipeline (M13)** | |
+| `pipeline/docs.json` · `versions.mjs` · `catalog.mjs` | Recipes; series/keep rules; catalog model. |
+| `pipeline/devdocs-to-docdb.mjs` · `build.mjs` · `r2.mjs` | DevDocs output → docdb; the CLI; R2 upload. |
+| `pipeline/overlay/**` · `pipeline/test/**` | Our overlay scrapers (new files, not DevDocs code); pipeline unit tests. |
+| `.github/workflows/test.yml` · `docsets.yml` | CI: unit + e2e; weekly scrape + upload. |
 | **Perf (M6)** | |
 | `web/search.mjs` | LIKE-subsequence pre-filter (wired into `registry.mjs`). |
 | `bench.mjs` · `web/PERF.md` | 50k benchmark; native-build notes. |
-| **Electron (M7)** | |
-| `electron/**` | `main.js` (`app://`, tray, hotkey, `zeal:fetch-url` CORS-free bridge), `preload.js` (`window.zealNative`), `feeds.js`, `package.json`. |
-| `web/tests/electron-smoke.spec.mjs` | E2e (M7, **opt-in**): launches the real shell (`_electron`), asserts `app://` boot (SW + OPFS) and native feed install with no proxy via loopback. Skips unless `ELECTRON_SMOKE=1` + binary present. |
 | **Spike leftovers (unused)** | |
 | `make-docset.mjs` · `make-docs.mjs` · `web/docs/**` · `web/docset.dsidx` | Old single-index corpus; superseded by `web/docsets/**`. |
 
 ## 13. How to run
 
 ```sh
-# Verify the core
-node fuzzy.test.mjs        # 72/72 fuzzy port correctness
-node bench.mjs             # prefilter vs naive: identical results, 5–7× faster
-
-# Build docsets + run the app (PWA)
-node make-bundles.mjs      # generate the 3 real .docset bundles + index.json
+pnpm install
+pnpm run test:unit         # fuzzy parity, docdb, catalog, converter, pipeline, ...
+pnpm run test:fixtures     # Bash/Lua/Redis docdb + import + catalog fixtures (tests only)
 cd web && python3 -m http.server 8080
 # open http://localhost:8080  (localhost is a secure context → SW + OPFS work)
-# first load seeds OPFS from the bundles; reloads run fully offline.
-# add a docset: rail "+" → pick a .docset folder (or unpacked dir).
-
-# Electron shell (needs install + a display)
-cd electron && npm install && npm start
+# the app starts empty: "Get & manage" → the catalog (needs a catalog URL; set
+# localStorage['zeal-catalog-url'] or DEFAULT_CATALOG_URL) or a local .docset/.zip.
+pnpm run test:e2e
+pnpm run pipeline:build -- --devdocs <checkout> --dry-run --only click   # see pipeline/README.md
 ```
 
 ## 14. Open questions
@@ -527,7 +516,7 @@ cd electron && npm install && npm start
   injected bridge sets `data-theme` best-effort but the docset's own CSS ignores
   it. Still open: theme only the chrome (current behavior) vs. per-docset light/
   dark handling.
-- **Feed download at scale (§9.2)** — the path is built; what's open is operating
-  it: a default/hosted CORS proxy for the PWA (vs. asking users to supply one) and
-  pulling the full Dash feed index instead of the hand-curated `catalog.json`.
-  (`tarix` partial extract — formerly listed here — is now built; see §9.2.)
+- **Pipeline operations (§9.4)** — the first live CI scrape is unverified: the
+  `crispy_forms` overlay has not run against the live site, and whether DevDocs ships
+  a `celery` scraper is unconfirmed. Whether to pin the DevDocs checkout (stability) or
+  track `main` (scraper fixes) is open, as is when to backfill older supported versions.
