@@ -1,0 +1,133 @@
+[
+  {
+    "doc": "htmx",
+    "name": "htmx",
+    "devdocs": "htmx",
+    "series": "major",
+    "keep": 3,
+    "eol": null,
+    "color": "#3366cc",
+    "icon": "hx"
+  },
+  {
+    "doc": "django-crispy-forms",
+    "name": "Django Crispy Forms",
+    "devdocs": "crispy_forms",
+    "series": "major",
+    "keep": 3,
+    "eol": null,
+    "color": "#0c4b33",
+    "icon": "Cf",
+    "overlay": true
+  },
+  {
+    "doc": "celery",
+    "name": "Celery",
+    "devdocs": "celery",
+    "series": "minor",
+    "keep": 3,
+    "eol": null,
+    "color": "#37814a",
+    "icon": "Ce"
+  },
+  {
+    "doc": "click",
+    "name": "Click",
+    "devdocs": "click",
+    "series": "major",
+    "keep": 3,
+    "eol": null,
+    "color": "#2f7fa8",
+    "icon": "Cl"
+  },
+  {
+    "doc": "python",
+    "name": "Python",
+    "devdocs": "python",
+    "series": "minor",
+    "keep": 3,
+    "eol": "python",
+    "color": "#3776ab",
+    "icon": "Py"
+  },
+  {
+    "doc": "django",
+    "name": "Django",
+    "devdocs": "django",
+    "series": "minor",
+    "keep": 3,
+    "eol": "django",
+    "color": "#092e20",
+    "icon": "Dj"
+  },
+  {
+    "doc": "javascript",
+    "name": "JavaScript",
+    "devdocs": "javascript",
+    "series": "none",
+    "keep": 3,
+    "eol": null,
+    "color": "#c9a400",
+    "icon": "JS"
+  },
+  {
+    "doc": "bash",
+    "name": "Bash",
+    "devdocs": "bash",
+    "series": "minor",
+    "keep": 3,
+    "eol": null,
+    "color": "#4eaa25",
+    "icon": "Sh"
+  },
+  {
+    "doc": "lua",
+    "name": "Lua",
+    "devdocs": "lua",
+    "series": "minor",
+    "keep": 3,
+    "eol": null,
+    "color": "#000080",
+    "icon": "Lu"
+  },
+  {
+    "doc": "redis",
+    "name": "Redis",
+    "devdocs": "redis",
+    "series": "minor",
+    "keep": 3,
+    "eol": null,
+    "color": "#d82c20",
+    "icon": "Rd"
+  },
+  {
+    "doc": "go",
+    "name": "Go",
+    "devdocs": "go",
+    "series": "minor",
+    "keep": 3,
+    "eol": null,
+    "color": "#00849c",
+    "icon": "Go"
+  },
+  {
+    "doc": "rust",
+    "name": "Rust",
+    "devdocs": "rust",
+    "series": "minor",
+    "keep": 3,
+    "eol": null,
+    "color": "#b7410e",
+    "icon": "Rs"
+  },
+  {
+    "doc": "postgresql",
+    "name": "PostgreSQL",
+    "devdocs": "postgresql",
+    "series": "major",
+    "keep": 3,
+    "eol": null,
+    "color": "#336791",
+    "icon": "Pg"
+  }
+]
