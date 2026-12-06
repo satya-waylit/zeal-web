@@ -90,20 +90,30 @@ Some DevDocs scrapers don't crawl a website. DevDocs' `FileScraper` reads files 
 checkout (by default `docs/<scraper name>...`), and some scrapers read a local server
 instead.
 
-- `go` has a `prepare`. DevDocs' Go scraper reads a local `godoc` at
-  `http://localhost:6060/pkg/`. The step skips everything if that URL already answers.
-  Otherwise it does three things:
-  - installs godoc with the runner's Go (`go install golang.org/x/tools/cmd/godoc@latest`,
-    giving `$(go env GOPATH)/bin/godoc`);
-  - starts godoc detached on :6060 (`nohup setsid ... </dev/null >/tmp/godoc.log 2>&1 &`).
-    The redirects matter: they let the prepare shell exit while the server keeps running
-    for `thor docs:generate`, without the server holding the parent's pipes open;
-  - polls `/pkg/` for up to 120 s, and fails, printing the tail of `/tmp/godoc.log`, if it
-    never answers.
+- `go` has a `prepare`: `bash "$ZEAL_PIPELINE_DIR/prepare/go.sh"`. `runPrepare` sets
+  `ZEAL_PIPELINE_DIR` to `pipeline/`, since the prepare's cwd is the DevDocs checkout.
+  DevDocs' Go scraper reads a local `godoc` at `http://localhost:6060/pkg/` and publishes
+  under the release its scraper declares, so the script serves exactly that release:
+  1. It reads `self.release = '…'` from the checkout's `lib/docs/scrapers/go.rb`, and fails
+     with a clear message if the file or the line is missing.
+  2. It installs that toolchain from `golang.org/dl` and runs `go<release> download`. From
+     Go 1.21 the first release of a minor is spelled `X.Y.0` (`go1.21.0`); before that it is
+     `X.Y` (`go1.20`). The script accepts either spelling of the declared release, and
+     `go.sh --dl-name <release>` prints the name it would use.
+  3. It installs `godoc` and stops any `godoc` already listening on :6060, since that one may
+     serve another Go. It only stops processes named `godoc` whose own arguments include
+     `-http=:6060`. If anything else still answers on the port, it fails.
+  4. It starts godoc detached with `GOROOT="$(go<release> env GOROOT)"`
+     (`nohup setsid ... </dev/null >/tmp/godoc.log 2>&1 &`). The redirects let the prepare
+     shell exit while the server keeps running for `thor docs:generate`.
+  5. It polls `/pkg/` for up to 120 s, and fails, printing the tail of `/tmp/godoc.log`, if
+     it never answers.
 
-  This was checked locally (Go 1.27): godoc installs and serves `/pkg/`, and `runPrepare`
-  returns with the server still running. It has not been run in CI yet, and the full Go
-  scrape has not been run.
+  This was checked locally with a scratch `go.rb` declaring 1.24.0 and a godoc already
+  running on the runner's own Go 1.27. The old server was stopped, and the new one runs with
+  `GOROOT` set to go1.24.0's tree and serves `/pkg/`. The godoc page footer shows the godoc
+  binary's own build version (the runner's Go), not the release being served. The step has
+  not been run in CI yet, and the full Go scrape has not been run.
 - `python`, `bash`, `redis` still have no `prepare`. They are probably `FileScraper`s that
   read downloaded docs from the checkout's `docs/` directory (from memory, not verified,
   since DevDocs can't be checked offline). Until each has one, those docs fail and are

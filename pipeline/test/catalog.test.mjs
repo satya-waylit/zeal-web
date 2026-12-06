@@ -59,13 +59,16 @@ for (const r of recipes) {
   assert.ok(r.prepare === undefined || (typeof r.prepare === 'string' && r.prepare.trim() !== ''), `${r.doc} prepare`);
 }
 assert.equal(recipes.find((r) => r.doc === 'javascript').series, 'none');
-// go: DevDocs' scraper reads a local godoc on :6060, which prepare starts
-// detached with its stdio redirected (so the prepare shell can exit).
-const goPrep = recipes.find((r) => r.doc === 'go').prepare;
-assert.match(goPrep, /go install golang\.org\/x\/tools\/cmd\/godoc@latest/);
-assert.match(goPrep, /nohup setsid "\$GODOC" -http=:6060 <\/dev\/null >\S+ 2>&1 &/);
-assert.match(goPrep, /curl -sf http:\/\/localhost:6060\/pkg\//);
-assert.match(goPrep, /seq 1 120/);
+// go: DevDocs' scraper reads a local godoc on :6060; prepare/go.sh serves the
+// Go release the scraper declares (see build.test for its behaviour).
+assert.equal(recipes.find((r) => r.doc === 'go').prepare, 'bash "$ZEAL_PIPELINE_DIR/prepare/go.sh"');
+const goSh = readFileSync(new URL('../prepare/go.sh', import.meta.url), 'utf8');
+assert.match(goSh, /^#!\/usr\/bin\/env bash\n# Copyright \(c\) 2026 Waylit\n# SPDX-License-Identifier: MIT\n/);
+assert.match(goSh, /lib\/docs\/scrapers\/go\.rb/);
+assert.match(goSh, /go install "golang\.org\/dl\/\$NAME@latest"/);
+assert.match(goSh, /GOROOT="\$GOROOT_REL" nohup setsid "\$GODOC" -http=:\$PORT <\/dev\/null >"\$LOG" 2>&1 &/);
+assert.match(goSh, /seq 1 120/);
+assert.doesNotMatch(goSh, /^[ \t]*pkill\b/m); // only argv-matched godoc processes are stopped
 assert.equal(recipes.find((r) => r.doc === 'django-crispy-forms').overlay, true);
 assert.equal(new Set(recipes.map((r) => r.doc)).size, recipes.length);
 

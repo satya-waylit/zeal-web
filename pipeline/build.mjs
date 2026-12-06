@@ -40,7 +40,10 @@ export async function findOutputDir(checkout, slug) {
 export function runPrepare(recipe, checkout) {
   if (!recipe.prepare) return;
   try {
-    execFileSync('bash', ['-eo', 'pipefail', '-c', recipe.prepare], { cwd: checkout, stdio: 'inherit' });
+    // ZEAL_PIPELINE_DIR lets a prepare run scripts shipped in pipeline/ (e.g.
+    // prepare/go.sh) while its cwd is the DevDocs checkout.
+    execFileSync('bash', ['-eo', 'pipefail', '-c', recipe.prepare],
+      { cwd: checkout, stdio: 'inherit', env: { ...process.env, ZEAL_PIPELINE_DIR: HERE } });
   } catch (e) {
     throw new Error(`prepare for "${recipe.doc}" failed (${e.status != null ? `exit ${e.status}` : e.message})`);
   }

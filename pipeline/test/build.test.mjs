@@ -5,7 +5,8 @@
 //   node pipeline/test/build.test.mjs
 
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -116,6 +117,23 @@ let bgAlive = false; try { process.kill(bgPid, 0); bgAlive = true; } catch { /* 
 ok(r.results[0].action === 'new' && Date.now() - t12 < 10_000 && bgAlive,
   `prepare with a detached background process returns promptly (${Date.now() - t12}ms) and leaves it running`);
 try { process.kill(bgPid); } catch { /* already gone */ }
+// runPrepare hands the pipeline dir to the prepare (cwd is the checkout).
+runPrepare({ doc: 'p', prepare: 'test -f "$ZEAL_PIPELINE_DIR/prepare/go.sh" && echo yes > pdir.txt' }, co);
+ok(existsSync(join(co, 'pdir.txt')), 'prepare sees ZEAL_PIPELINE_DIR');
+
+// prepare/go.sh: golang.org/dl names for a declared release, and clear early
+// failures (before any network) when go.rb is missing or has no release.
+const goSh = fileURLToPath(new URL('../prepare/go.sh', import.meta.url));
+const dlName = (rel) => { try { return execFileSync('bash', [goSh, '--dl-name', rel], { encoding: 'utf8', stdio: 'pipe' }).trim(); } catch { return 'ERR'; } };
+const names = Object.fromEntries(['1.20', '1.20.0', '1.20.3', '1.21', '1.21.0', '1.21.5', '1.25.1', 'v1.2', '1.x'].map((r) => [r, dlName(r)]));
+ok(JSON.stringify(names) === JSON.stringify({ '1.20': 'go1.20', '1.20.0': 'go1.20', '1.20.3': 'go1.20.3', '1.21': 'go1.21.0',
+  '1.21.0': 'go1.21.0', '1.21.5': 'go1.21.5', '1.25.1': 'go1.25.1', 'v1.2': 'ERR', '1.x': 'ERR' }), `go.sh dl names ${JSON.stringify(names)}`);
+const goErr = (dir) => { try { execFileSync('bash', [goSh], { cwd: dir, encoding: 'utf8', stdio: 'pipe' }); return 'OK'; } catch (e) { return `${e.status}:${e.stderr}`; } };
+ok(/^1:go\.sh: lib\/docs\/scrapers\/go\.rb not found/.test(goErr(co)), 'go.sh fails clearly without go.rb');
+await mkdir(join(co, 'lib/docs/scrapers'), { recursive: true });
+await writeFile(join(co, 'lib/docs/scrapers/go.rb'), "class Go < UrlScraper\n  self.base_url = 'http://localhost:6060/pkg/'\nend\n");
+ok(/^1:go\.sh: could not read self\.release/.test(goErr(co)), 'go.sh fails clearly when go.rb has no release');
+
 process.env.ZEAL_FAKE_SCRAPER = fixture;
 let fakeDir; try { fakeDir = await defaultRunScraper(recipe('click', { prepare: 'exit 9' }), co); } finally { if (prevFake === undefined) delete process.env.ZEAL_FAKE_SCRAPER; else process.env.ZEAL_FAKE_SCRAPER = prevFake; }
 ok(fakeDir && existsSync(join(fakeDir, 'meta.json')), 'fake scraper ignores prepare');
