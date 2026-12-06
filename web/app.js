@@ -1316,7 +1316,12 @@ async function main() {
     if (swActive && opfs.opfsSupported()) {
         const persisted = await opfs.requestPersistence();
         console.log('[zeal] persistent storage:', persisted);
-        const cleared = await opfs.clearLegacy();
+        // Best effort: a failed cleanup must not stop boot. Old-layout entries it
+        // couldn't remove are skipped below (they can't be opened anyway), and the
+        // next boot tries again.
+        let cleared = [];
+        try { cleared = await opfs.clearLegacy(); }
+        catch (e) { console.error('[zeal] clearing legacy docsets failed; continuing:', e); }
         if (cleared.length) {
             console.log('[zeal] cleared legacy docsets:', cleared);
             addBanner({
@@ -1324,7 +1329,7 @@ async function main() {
                 detail: 'Add them again from Browse docs.',
             }, 'warn');
         }
-        manifest = await opfs.listDocsets();
+        manifest = (await opfs.listDocsets()).filter((m) => m.docdb);
         opfsBackend = true;                              // import is available
     } else {
         // No SW/OPFS (e.g. unsupported context, a private window, an insecure

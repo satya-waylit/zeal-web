@@ -160,9 +160,9 @@ export async function removePath(path) {
 export function removeDocset(id) {
     return withManifestLock(async () => {
         await removePath(`docsets/${id}`);
-            const list = (await listDocsets()).filter((m) => m.id !== id);
-            await writeManifest(list);
-            return list;
+        const list = (await listDocsets()).filter((m) => m.id !== id);
+        await writeManifest(list);
+        return list;
     });
 }
 
