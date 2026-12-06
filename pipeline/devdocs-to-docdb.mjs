@@ -11,32 +11,35 @@ import { buildDocDb } from '../web/docdb.mjs';
 
 const DOC_CSS_PATH = '_zeal/doc.css';
 const enc = (s) => new TextEncoder().encode(s);
-const ASSET_EXT = /\.(?:png|jpe?g|gif|svg|webp|ico|css|js|mjs|json|pdf|zip|gz|tgz|txt|xml|woff2?|ttf)$/i;
-
-// Insert `.html` before any `#fragment` on same-doc relative targets.
-export function rewriteHref(href) {
+// Rewrite a same-doc relative target only when it resolves (against the page's
+// directory) to a db.json page key; everything else is left unchanged.
+export function rewriteHref(href, pagePath, keys) {
     if (!href || href.startsWith('#') || href.startsWith('/') || href.startsWith('?')) return href;
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) return href; // scheme
-    const hash = href.indexOf('#');
-    const base = hash < 0 ? href : href.slice(0, hash);
-    const frag = hash < 0 ? '' : href.slice(hash);
-    if (!base || base.endsWith('/') || /\.html?$/i.test(base) || ASSET_EXT.test(base)) return href;
-    if (base.includes('?')) return href;
-    return `${base}.html${frag}`;
+    const m = /^([^?#]*)(.*)$/.exec(href);
+    const [, target, rest] = m;
+    if (!target) return href;
+    const dir = pagePath.split('/').slice(0, -1);
+    const parts = [...dir];
+    for (const seg of target.split('/')) {
+        if (seg === '..') parts.pop();
+        else if (seg !== '.') parts.push(seg);
+    }
+    return keys.has(parts.join('/')) ? `${target}.html${rest}` : href;
 }
 
-export function rewriteLinks(html) {
-    return html.replace(/(<a\b[^>]*?\shref=)(["'])(.*?)\2/gi, (_m, pre, q, v) => `${pre}${q}${rewriteHref(v)}${q}`);
+export function rewriteLinks(html, pagePath, keys) {
+    return html.replace(/(<a\b[^>]*?\shref=)(["'])(.*?)\2/gi, (_m, pre, q, v) => `${pre}${q}${rewriteHref(v, pagePath, keys)}${q}`);
 }
 
 const cssHref = (pagePath) => `${'../'.repeat(pagePath.split('/').length - 1)}${DOC_CSS_PATH}`;
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
-function wrapPage(pagePath, title, partial) {
+function wrapPage(pagePath, title, partial, keys) {
     return `<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>${esc(title)}</title>`
         + `<meta name="viewport" content="width=device-width, initial-scale=1">`
         + `<link rel="stylesheet" href="${cssHref(pagePath)}"></head>`
-        + `<body><main class="_zeal-doc">${rewriteLinks(partial)}</main></body></html>`;
+        + `<body><main class="_zeal-doc">${rewriteLinks(partial, pagePath, keys)}</main></body></html>`;
 }
 
 export async function devdocsToDocDb(sqlite3, dir, { doc, version, color, icon, devdocsCommit } = {}) {
@@ -45,9 +48,10 @@ export async function devdocsToDocDb(sqlite3, dir, { doc, version, color, icon, 
     const slug = doc || dm.slug;
     const ver = version ?? dm.release ?? '';
 
+    const keys = new Set(Object.keys(db));
     const files = [];
     for (const [pagePath, partial] of Object.entries(db)) {
-        files.push({ path: `${pagePath}.html`, data: enc(wrapPage(pagePath, dm.name, partial)) });
+        files.push({ path: `${pagePath}.html`, data: enc(wrapPage(pagePath, dm.name, partial, keys)) });
     }
     files.push({ path: DOC_CSS_PATH, data: await readFile(fileURLToPath(new URL('../web/doc.css', import.meta.url))) });
 

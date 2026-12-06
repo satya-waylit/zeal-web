@@ -44,6 +44,9 @@ ok(opts.includes('href="../api.html#click.command"'), 'relative link gets .html 
 ok(opts.includes('<link rel="stylesheet" href="../_zeal/doc.css">'), 'nested page stylesheet link');
 ok(opts.includes('<main class="_zeal-doc">'), 'main wrapper');
 ok(opts.includes('href="#top"') && opts.includes('href="/abs"') && opts.includes('href="mailto:a@b.c"') && opts.includes('href="../api.html"'), 'special links untouched');
+ok(opts.includes('href="../chart.js.html#x"'), 'dotted page name (chart.js) is rewritten');
+ok(opts.includes('href="../_images/x.png"'), 'non-page asset link untouched');
+ok(!!(await d.readFile('chart.js.html')), 'dotted page stored as chart.js.html');
 ok(!opts.includes('.html.html'), 'no double .html');
 ok(opts.includes('_attribution'), 'DevDocs attribution kept');
 const home = dec(await d.readFile('index.html'));
