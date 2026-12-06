@@ -11,10 +11,34 @@ on:
 concurrency:
   group: docsets
   cancel-in-progress: false
+permissions:
+  contents: read
 jobs:
-  build:
+  # `secrets` can't be read in a job-level `if`, so this job checks them through env and
+  # exposes the answer as an output. Until the R2 secrets exist, build is skipped (not failed).
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    outputs:
+      configured: ${{ steps.r2.outputs.configured }}
+    steps:
+      - id: r2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_BUCKET" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::R2 secrets are not set (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET); skipping the docs build."
+          fi
+  build:
+    needs: check
+    if: needs.check.outputs.configured == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

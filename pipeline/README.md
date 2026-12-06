@@ -23,14 +23,43 @@ Drop `--dry-run` to upload to R2.
 
 `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (public bucket),
 and optionally `R2_ARCHIVE_BUCKET` (a separate private bucket). In CI these are repository
-secrets used by `.github/workflows/docsets.yml`. When `R2_ARCHIVE_BUCKET` is unset, archiving
-is skipped with a log line.
+secrets used by `.github/workflows/docsets.yml`; until the first four are all set, its build
+job is skipped (a `check` job reports the missing secrets as a notice). The build job's
+timeout is 240 minutes. When `R2_ARCHIVE_BUCKET` is unset, archiving is skipped with a log
+line.
+
+### CORS on the public bucket
+
+The PWA fetches `catalog.json` and the `.docdb` files straight from the public bucket, from
+the app's own origin, so the bucket needs a CORS policy that allows `GET` and `HEAD` from
+every origin the app is served from (production, plus `http://localhost:8080` if you test
+against the real bucket locally). Without it the browser blocks the responses and the app
+says it can't reach the catalog. Set it in the Cloudflare dashboard (R2 > bucket > Settings >
+CORS policy) or with `wrangler r2 bucket cors set <bucket> --file cors.json`. The R2 policy
+applies to the whole bucket, which only holds `catalog.json` and `docs/`:
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://docs.example.com", "http://localhost:8080"],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "MaxAgeSeconds": 86400
+  }
+]
+```
+
+Replace the origins with yours (scheme + host + port, no trailing slash). The private
+archive bucket needs no CORS policy.
 
 ## Bucket layout
 
 Public bucket (`R2_BUCKET`), fronted by the r2.dev URL or a custom domain:
 
-- `catalog.json` - uploaded last; `Cache-Control: no-cache`.
+- `catalog.json` - `Cache-Control: no-cache`. Re-uploaded after each doc that changes it,
+  right after that doc's own file, so a job that times out keeps every doc already built.
+  An entry is only added once its file is uploaded, so the catalog never points at a
+  missing file.
 - `docs/<doc>/<version>/<doc>@<version>-<release>-f<docdbFormat>.docdb` - immutable; a new
   release or docdb format gets a new file name.
 
@@ -40,6 +69,36 @@ Private bucket (`R2_ARCHIVE_BUCKET`), never exposed publicly:
 
 Pruned versions are removed from the catalog only; their files stay in the bucket.
 In `--dry-run`, archives are written under `out/_private/`.
+
+## Versions and releases
+
+Each recipe's `series` (`major`, `minor` or `none`) maps a DevDocs release to the version
+users pick. A `"none"` doc (e.g. `javascript`, from MDN) has no release in DevDocs, so its
+release is a 12-hex content hash of the scraped output. Unchanged content keeps the same
+hash and is skipped, but MDN changes almost every week, so a `"none"` doc is republished
+often and users may see "update available" for it most weeks.
+
+## Recipes that need local sources (`prepare`)
+
+A recipe may set `"prepare"`: a shell command run with `bash -eo pipefail -c`, with the
+DevDocs checkout as its working directory, after the overlay is copied in and before
+`thor docs:generate`. Use it to fetch or build the sources a scraper reads from disk. A
+failing `prepare` (non-zero exit) fails just that doc; the rest of the run carries on. The
+fake scraper (`ZEAL_FAKE_SCRAPER`) ignores it.
+
+Some DevDocs scrapers don't crawl a website. DevDocs' `FileScraper` reads files under the
+checkout (by default `docs/<scraper name>...`), and some scrapers read a local server
+instead. From memory (not verified here, since DevDocs can't be checked offline), these
+recipes probably need a `prepare` step:
+
+- `python`, `bash`, `redis` - likely `FileScraper`s that read downloaded docs from the
+  checkout's `docs/` directory.
+- `go` - likely scrapes a locally running `godoc` server.
+
+No `prepare` is set in `docs.json` yet: until one is, these docs fail and are skipped in each
+run. Before setting one, check the recipe's scraper class in DevDocs'
+`lib/docs/scrapers/` (`FileScraper` vs `UrlScraper`, and its `options[:...]` or source path
+comments) for exactly what it expects and where; don't guess download URLs.
 
 ## Overlay scrapers
 

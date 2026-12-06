@@ -187,8 +187,9 @@ release.*** The work, by bucket:
 
 1. ⬜ **Create the R2 bucket and set the catalog URL** — a public bucket for
    `catalog.json` + `docs/`, an optional private bucket for archives, the repo
-   secrets, then set `DEFAULT_CATALOG_URL` in `web/config.mjs`. Until then the app
-   ships with no catalog and only local import works.
+   secrets and vars, the bucket's CORS policy (`pipeline/README.md`), then set
+   `DEFAULT_CATALOG_URL` in `web/config.mjs`. Until then the app ships with no
+   catalog and only local import works, and the scheduled build job is skipped.
 2. ⬜ **Verify the first CI scrape** — run `docsets.yml` (manual dispatch, `only` one
    doc first). Check in particular that the **`crispy_forms` overlay scraper** works
    against the live site (it has not been run there), and **whether DevDocs ships a
@@ -200,6 +201,12 @@ release.*** The work, by bucket:
 4. ⬜ **A custom domain** for the bucket, so the catalog URL stays stable if the
    storage host changes (the r2.dev URL is rate-limited and not meant for
    production).
+5. ⬜ **Set verified `prepare` steps for python, bash, redis, go** — their DevDocs
+   scrapers most likely read local sources (a `FileScraper` reading `docs/<slug>` in
+   the checkout, or a local `godoc` server for Go), so they fail until a recipe
+   `prepare` command fetches them. Check each scraper in DevDocs'
+   `lib/docs/scrapers/` and set `prepare` in `pipeline/docs.json`
+   (`pipeline/README.md`, "Recipes that need local sources").
 
 ## Sequencing
 
