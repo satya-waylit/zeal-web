@@ -251,6 +251,23 @@ test('not enough storage stops the download with a toast', async ({ page }) => {
     expect(await manifest(page)).toEqual([]);
 });
 
+test('the storage check asks for twice the download size free', async ({ page }) => {
+    const res = await page.request.get(`${FIX}/catalog.json`);
+    const size = (await res.json()).docs[0].versions.find((v) => v.id === 'click@8').size;
+    // Room for the file once, but not twice: refused.
+    await page.addInitScript((free) => {
+        navigator.storage.estimate = async () => ({ usage: 0, quota: free });
+    }, Math.floor(size * 1.5));
+    await bootApp(page);
+    await useCatalog(page, 'catalog.json');
+    await openDialog(page);
+    await chip(page, 'click@8').click();
+    const kb = (n) => `${(n / 1024).toFixed(n / 1024 < 10 ? 1 : 0)} KB`;
+    await expect(page.locator('#toast')).toHaveText(`Not enough storage for Click 8 (${kb(size * 2)} needed)`);
+    await expect(chip(page, 'click@8')).toHaveAttribute('aria-pressed', 'false');
+    expect(await manifest(page)).toEqual([]);
+});
+
 test('version chips work from the keyboard and keep focus', async ({ page }) => {
     await bootApp(page);
     await useCatalog(page, 'catalog.json');

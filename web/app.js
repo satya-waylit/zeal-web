@@ -897,11 +897,14 @@ async function installVersion(row, chip) {
     // Claimed synchronously, before the first await, so a double click (or a
     // chip click during a row update) can't start a second download.
     cat.busy.add(entry.id);
-    const noRoom = `Not enough storage for ${label} (${fmtBytes(entry.size)} needed)`;
+    // Ask for twice the file size free: the download is held in memory and then
+    // written to OPFS, and an update keeps the old copy until the new one is in.
+    const needed = entry.size * 2;
+    const noRoom = `Not enough storage for ${label} (${fmtBytes(needed)} needed)`;
     const updating = chip.state === 'update';
     try {
         const est = await opfs.estimate();
-        if (est && est.quota != null && entry.size > est.quota - (est.usage || 0)) {
+        if (est && est.quota != null && needed > est.quota - (est.usage || 0)) {
             toast(noRoom, 'err');
             return;
         }
