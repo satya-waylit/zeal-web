@@ -29,3 +29,6 @@ web/docset.dsidx
 # (real-docset.spec.mjs skips when absent; see CLAUDE.md.)
 Django.docset.zip
 Docker.docset.zip
+
+# Pipeline dry-run output
+out/

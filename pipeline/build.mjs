@@ -1,0 +1,166 @@
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
+//
+// Docset build CLI: DevDocs scraper output -> docdb files + catalog.json on R2.
+//   node pipeline/build.mjs --devdocs <checkout> [--only <doc>] [--dry-run]
+
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { devdocsToDocDb } from './devdocs-to-docdb.mjs';
+import { seriesOf, planAction, prune, supportedSeries } from './versions.mjs';
+import { emptyCatalog, upsertVersion, removeVersion } from './catalog.mjs';
+import { DOCDB_FORMAT } from '../web/docdb.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const IMMUTABLE = 'public, max-age=31536000, immutable';
+
+/** Newest (by mtime) dir in <checkout>/public/docs named `slug` or starting with `slug~`. */
+export async function findOutputDir(checkout, slug) {
+  const base = join(checkout, 'public', 'docs');
+  let best = null;
+  for (const name of await readdir(base)) {
+    if (name !== slug && !name.startsWith(`${slug}~`)) continue;
+    const s = await stat(join(base, name));
+    if (s.isDirectory() && (!best || s.mtimeMs > best.mtimeMs)) best = { path: join(base, name), mtimeMs: s.mtimeMs };
+  }
+  if (!best) throw new Error(`no DevDocs output for "${slug}" in ${base}`);
+  return best.path;
+}
+
+/** Default scraper: overlay + thor in a DevDocs checkout (or a fixture copy under ZEAL_FAKE_SCRAPER). */
+export async function defaultRunScraper(recipe, checkout) {
+  if (process.env.ZEAL_FAKE_SCRAPER) {
+    const tmp = await mkdtemp(join(tmpdir(), 'zeal-fake-'));
+    await cp(process.env.ZEAL_FAKE_SCRAPER, tmp, { recursive: true });
+    return tmp;
+  }
+  const overlay = join(HERE, 'overlay');
+  if (recipe.overlay && existsSync(overlay)) await cp(overlay, checkout, { recursive: true });
+  execFileSync('bundle', ['exec', 'thor', 'docs:generate', recipe.devdocs, '--force'], { cwd: checkout, stdio: 'inherit' });
+  return findOutputDir(checkout, recipe.devdocs);
+}
+
+async function fsStore(outDir) {
+  return {
+    async getJson(key) {
+      try { return JSON.parse(await readFile(join(outDir, key), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    },
+    async put(key, bytes) {
+      const p = join(outDir, key);
+      await mkdir(dirname(p), { recursive: true });
+      await writeFile(p, bytes);
+    },
+  };
+}
+
+async function fetchEolDefault(slug) {
+  const res = await fetch(`https://endoflife.date/api/${slug}.json`);
+  if (!res.ok) throw new Error(`endoflife.date ${slug}: HTTP ${res.status}`);
+  return res.json();
+}
+
+function gitCommit(checkout) {
+  try { return execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch { return null; }
+}
+
+async function archiveDir(dir) {
+  const tmp = await mkdtemp(join(tmpdir(), 'zeal-archive-'));
+  try {
+    const file = join(tmp, 'a.tar.gz');
+    execFileSync('tar', ['-czf', file, '-C', dir, '.']);
+    return await readFile(file);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+}
+
+async function buildOne(recipe, o, state) {
+  const dir = await o.runScraper(recipe, o.devdocs);
+  const metaPath = join(dir, 'meta.json');
+  const dm = JSON.parse(await readFile(metaPath, 'utf8'));
+  const commit = gitCommit(o.devdocs);
+  let release = dm.release;
+  if (!release) {
+    // Unversioned DevDocs doc: fall back to commit/date so planAction can still see change.
+    release = commit || o.now.toISOString().slice(0, 10);
+    await writeFile(metaPath, JSON.stringify({ ...dm, release }));
+  }
+  const version = seriesOf(release, recipe.series);
+  const id = `${recipe.doc}@${version}`;
+
+  const row = state.catalog.docs.find((d) => d.doc === recipe.doc);
+  const published = row?.versions.find((v) => v.version === version);
+  const action = planAction(published, { version, release, docdbFormat: DOCDB_FORMAT });
+
+  if (action !== 'skip') {
+    const { bytes } = await devdocsToDocDb(state.sqlite3, dir, {
+      doc: recipe.doc, version, color: recipe.color, icon: recipe.icon, devdocsCommit: commit,
+    });
+    const url = `docs/${recipe.doc}/${version}/${id}-${release}.docdb`;
+    await o.store.put(url, bytes, 'application/octet-stream', IMMUTABLE);
+    await o.store.put(`archive/${recipe.doc}/${version}/${release}.tar.gz`, await archiveDir(dir), 'application/gzip', 'private, no-store');
+    upsertVersion(state.catalog, recipe, {
+      id, version, release, url, size: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      published: o.now.toISOString(), docdbFormat: DOCDB_FORMAT,
+    });
+    state.changed = true;
+  }
+
+  // Prune this doc's versions only; dropped versions leave the catalog, files stay in the bucket.
+  const cur = state.catalog.docs.find((d) => d.doc === recipe.doc);
+  if (cur) {
+    let supported = new Set();
+    if (recipe.eol) {
+      try { supported = supportedSeries(await o.fetchEol(recipe.eol), o.now); } catch (e) { o.log(`  ${recipe.doc}: endoflife.date unavailable (${e.message}); no extra supported versions`); }
+    }
+    const { drop } = prune(cur.versions.map((v) => v.version), { keep: recipe.keep, supported });
+    for (const v of drop) { removeVersion(state.catalog, recipe.doc, v); state.changed = true; }
+  }
+  return action;
+}
+
+export async function run(opts = {}) {
+  const o = {
+    devdocs: opts.devdocs, only: opts.only, now: opts.now ?? new Date(), log: opts.log ?? console.log,
+    runScraper: opts.runScraper ?? defaultRunScraper, fetchEol: opts.fetchEol ?? fetchEolDefault,
+    store: opts.store,
+  };
+  let recipes = opts.recipes ?? JSON.parse(await readFile(join(HERE, 'docs.json'), 'utf8'));
+  if (o.only) recipes = recipes.filter((r) => r.doc === o.only);
+  if (!recipes.length) { o.log(`no recipes match${o.only ? ` --only ${o.only}` : ''}`); return { exitCode: 1, results: [] }; }
+  if (!o.store) {
+    if (opts.dryRun) o.store = await fsStore(resolve(opts.outDir ?? 'out'));
+    else o.store = await (await import('./r2.mjs')).createR2Store();
+  }
+
+  const sqlite3 = await (await import('@sqlite.org/sqlite-wasm')).default();
+  const state = { sqlite3, catalog: (await o.store.getJson('catalog.json')) ?? emptyCatalog(), changed: false };
+  const results = [];
+  for (const recipe of recipes) {
+    try {
+      const action = await buildOne(recipe, o, state);
+      o.log(`${recipe.doc}: ${action}`);
+      results.push({ doc: recipe.doc, action });
+    } catch (e) {
+      o.log(`${recipe.doc}: FAILED ${e.message}`);
+      results.push({ doc: recipe.doc, error: e.message });
+    }
+  }
+  if (state.changed) {
+    state.catalog.generated = o.now.toISOString();
+    await o.store.put('catalog.json', JSON.stringify(state.catalog, null, 2), 'application/json', 'no-cache'); // last
+  }
+  return { exitCode: results.every((r) => r.error) ? 1 : 0, results };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2).filter((a, i) => !(i === 0 && a === '--'));
+  const { values } = parseArgs({ args, options: { devdocs: { type: 'string' }, only: { type: 'string' }, 'dry-run': { type: 'boolean' }, out: { type: 'string' } } });
+  const { exitCode } = await run({ devdocs: values.devdocs, only: values.only, dryRun: values['dry-run'], outDir: values.out });
+  process.exit(exitCode);
+}

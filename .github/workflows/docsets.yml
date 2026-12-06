@@ -1,0 +1,42 @@
+name: docsets
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Build only this doc (recipe name from pipeline/docs.json)'
+        required: false
+        type: string
+concurrency:
+  group: docsets
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: freeCodeCamp/devdocs
+          ref: main
+          path: devdocs
+      - uses: ruby/setup-ruby@v1
+        with:
+          working-directory: devdocs
+          bundler-cache: true
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build and publish docsets
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          ONLY: ${{ inputs.only }}
+        run: pnpm run pipeline:build -- --devdocs devdocs ${ONLY:+--only "$ONLY"}

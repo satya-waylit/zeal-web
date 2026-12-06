@@ -4,7 +4,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "test:unit": "node fuzzy.test.mjs && node web/docdb.test.mjs && node web/docset-convert.test.mjs && node pipeline/test/devdocs-to-docdb.test.mjs && node pipeline/test/versions.test.mjs && node pipeline/test/catalog.test.mjs && node web/feeds.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs",
+    "test:unit": "node fuzzy.test.mjs && node web/docdb.test.mjs && node web/docset-convert.test.mjs && node pipeline/test/devdocs-to-docdb.test.mjs && node pipeline/test/versions.test.mjs && node pipeline/test/catalog.test.mjs && node pipeline/test/build.test.mjs && node web/feeds.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs",
+    "pipeline:build": "node pipeline/build.mjs",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "test:fixtures": "node web/tests/fixtures/make-fixture-docset.mjs",
@@ -14,6 +15,7 @@
     "@sqlite.org/sqlite-wasm": "3.53.0-build1"
   },
   "devDependencies": {
+    "@aws-sdk/client-s3": "^3.1185.0",
     "@playwright/test": "1.60.0"
   }
 }
