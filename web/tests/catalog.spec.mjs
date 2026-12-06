@@ -353,3 +353,35 @@ test('concurrent manifest writes (installs + a remove) never drop an entry', asy
     });
     expect(ids).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
 });
+
+test('a version with an update can be removed without updating it', async ({ page }) => {
+    await bootApp(page);
+    await useCatalog(page, 'catalog.json');
+    await openDialog(page);
+    await chip(page, 'click@8').click();
+    await expect(chip(page, 'click@8')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    // Up to date: its chip removes it, so it isn't repeated under Installed.
+    await expect(page.locator('#catalog [data-act="remove"][data-id="click@8"]')).toHaveCount(0);
+    await closeDialog(page);
+
+    await useCatalog(page, 'catalog-update.json');
+    await openDialog(page);
+    await expect(chip(page, 'click@8')).toHaveAttribute('data-state', 'update');
+    const remove = page.locator('#catalog [data-act="remove"][data-id="click@8"]');
+    await expect(remove).toBeVisible();
+    await expect(remove.locator('xpath=ancestor::li')).toContainText('Update available');
+    const downloads = [];
+    page.on('request', (req) => { if (req.url().endsWith('.docdb') && req.url().includes('/catalog/docs/')) downloads.push(req.url()); });
+    await remove.click();                          // arms
+    await expect(remove).toHaveText(/Confirm/);
+    await remove.click();                          // confirms
+    await expect(page.locator('#toast')).toContainText('Removed Click 8.', { timeout: 15_000 });
+    await expect(chip(page, 'click@8')).toHaveAttribute('data-state', 'off');
+    await expect(remove).toHaveCount(0);
+    expect(downloads).toEqual([]);                 // nothing was downloaded
+
+    await page.reload();
+    await expect(page.locator('#q')).toBeEnabled({ timeout: 20_000 });
+    await expect(page.locator('#docsetList .rail-item')).toHaveCount(0);
+    expect(await manifest(page)).toEqual([]);
+});

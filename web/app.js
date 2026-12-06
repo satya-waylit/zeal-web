@@ -998,7 +998,7 @@ async function renderCatalog() {
     if (token !== renderToken) return;
 
     cat.rows = cat.data ? catalogRows(cat.data, registry.docsets.map((d) => d.meta)) : [];
-    const listed = new Set(cat.rows.flatMap((r) => r.chips.map((c) => c.id)));
+    const chipState = new Map(cat.rows.flatMap((r) => r.chips.map((c) => [c.id, c.state])));
 
     let status = '';
     if (cat.unset) {
@@ -1010,13 +1010,16 @@ async function renderCatalog() {
         status = `<p class="cat-empty">Loading…</p>`;
     }
 
-    // Installed docs the catalog doesn't show (local imports, versions dropped
-    // from the catalog, or everything while it can't load): removable here.
-    const others = registry.docsets.filter((d) => !listed.has(d.id));
+    // Installed docs with no one-click remove above: local imports, versions
+    // dropped from the catalog, everything while it can't load, and versions
+    // with an update (their chip updates, and updating needs the network and
+    // room — removing must not). Up-to-date catalog versions are left out:
+    // their `on` chip already removes them.
+    const others = registry.docsets.filter((d) => chipState.get(d.id) !== 'on');
     const othersHtml = others.map((d) => `<li class="cat-row" style="--brand:${d.color}">
             <span class="cat-dot"></span>
             <span class="cat-meta"><span class="cat-name">${esc(d.label)}</span>
-                <span class="cat-sub">${d.rows.length.toLocaleString()} symbols</span></span>
+                <span class="cat-sub">${chipState.get(d.id) === 'update' ? 'Update available · ' : ''}${d.rows.length.toLocaleString()} symbols</span></span>
             <button class="cat-btn danger" type="button" data-act="remove" data-id="${escAttr(d.id)}" data-name="${escAttr(d.name)}">Remove</button>
         </li>`).join('');
 
