@@ -72,13 +72,16 @@ export async function writeFile(path, data) {
     const { dir, leaf } = await walk(await root(), path, { create: true });
     const fh = await dir.getFileHandle(leaf, { create: true });
     const w = await fh.createWritable();
-    await w.write(data);
+    try { await w.write(data); }
+    catch (e) { await w.abort().catch(() => {}); throw e; }   // discard: the file keeps its old bytes
     await w.close();
 }
 
 // The manifest entry for an installed docdb docset. Only display identity and
 // provenance are kept; bundle paths (index, documents, path) don't apply.
-const MANIFEST_KEYS = ['id', 'name', 'color', 'icon', 'title', 'version'];
+// Catalog installs also record which catalog build they are (doc, version,
+// release, sha256, catalogUrl), so the dialog can tell when an update exists.
+const MANIFEST_KEYS = ['id', 'name', 'color', 'icon', 'title', 'doc', 'version', 'release', 'sha256', 'catalogUrl'];
 function manifestEntry(meta) {
     const out = {};
     for (const k of MANIFEST_KEYS) if (meta[k] != null) out[k] = meta[k];
@@ -87,15 +90,21 @@ function manifestEntry(meta) {
     return out;
 }
 
-// Install (or replace) a docset: clear its directory, write its docdb as
-// docsets/<id>/doc.docdb, then upsert its manifest entry. The manifest is written
-// LAST so a crash mid-write never lists a docset whose file isn't there. Returns
-// the manifest entry (what registry.addDocset takes).
+// Install (or replace) a docset: write its docdb as docsets/<id>/doc.docdb,
+// then upsert its manifest entry. Replacing is safe: nothing is deleted first,
+// and a writable stream only swaps its bytes into the file on close(), so a write
+// that fails (quota, crash) leaves the previous doc.docdb as it was. Anything
+// else left in the directory (an older layout) is cleared after the swap. The
+// manifest is written LAST so a crash mid-write never lists a docset whose file
+// isn't there. Returns the manifest entry (what registry.addDocset takes).
 export async function installDocDb(meta, bytes) {
     if (!meta || !meta.id) throw new Error('installDocDb: meta.id is required');
     const entry = manifestEntry(meta);
-    await removePath(`docsets/${entry.id}`);
     await writeFile(`docsets/${entry.id}/doc.docdb`, bytes);
+    const dir = await (await (await root()).getDirectoryHandle('docsets')).getDirectoryHandle(entry.id);
+    for await (const name of dir.keys()) {
+        if (name !== 'doc.docdb') await dir.removeEntry(name, { recursive: true });
+    }
     const list = (await listDocsets()).filter((m) => m.id !== entry.id);
     list.push(entry);
     await writeManifest(list);

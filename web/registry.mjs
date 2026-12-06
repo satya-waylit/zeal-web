@@ -60,6 +60,12 @@ class Docset {
         this.name = meta.name;
         this.color = meta.color;
         this.icon = meta.icon;
+        // Catalog docs carry their doc slug and version; one doc can have several
+        // versions installed, each its own docset ("Click 8", "Click 7"). Local
+        // imports have neither, so their label is just the name.
+        this.doc = meta.doc || null;
+        this.version = meta.version || null;
+        this.label = this.version ? `${this.name} ${this.version}` : this.name;
         this.meta = meta;
         this._doc = doc;               // openDocDb handle
         this._db = doc.db;
@@ -87,6 +93,12 @@ class Docset {
 
 // Split a row/link path into its file part and fragment. Dash paths may embed
 // the #fragment in the `path` column itself; an explicit fragment wins.
+// Display order: by name, then newest version first within one name.
+function byDisplayOrder(a, b) {
+    return a.name.localeCompare(b.name)
+        || String(b.version ?? '').localeCompare(String(a.version ?? ''), undefined, { numeric: true });
+}
+
 export function splitPath(path, fragment) {
     let file = String(path ?? ''), frag = fragment || '';
     const hash = file.indexOf('#');
@@ -135,8 +147,9 @@ export class Registry {
     // ── Runtime add (import) ───────────────────────────────────
     // Open a just-installed docset's docdb (through the same resolveUrl seam +
     // openDocset used at boot), merge it into the live set, and keep the display
-    // order stable (by name). The caller has already written the docdb + manifest
-    // to OPFS. A same-id docset is replaced (update / re-import).
+    // order stable (by name, newest version first). The caller has already
+    // written the docdb + manifest to OPFS. A same-id docset is replaced
+    // (update / re-import).
     async addDocset(meta) {
         if (!this._sqlite3 || !this._scoreFunction) {
             throw new Error('registry was not built with a sqlite context; cannot add docsets at runtime');
@@ -144,7 +157,7 @@ export class Registry {
         const ds = await openDocset(this._sqlite3, this._scoreFunction, meta, this._resolveUrl);
         if (this.hasDocset(meta.id)) this.removeDocset(meta.id);
         this.docsets.push(ds);
-        this.docsets.sort((a, b) => a.name.localeCompare(b.name));
+        this.docsets.sort(byDisplayOrder);
         this._indexDocset(ds);
         return ds;
     }
@@ -259,7 +272,7 @@ export async function createRegistry(sqlite3, scoreFunction, opts = {}) {
             loadErrors.push({ id: m.id, name: m.name, error: e });
         }
     }
-    docsets.sort((a, b) => a.name.localeCompare(b.name));
+    docsets.sort(byDisplayOrder);
     const registry = new Registry(docsets, resolveUrl, { sqlite3, scoreFunction });
     registry.loadErrors = loadErrors;
     return registry;

@@ -13,9 +13,11 @@ import { renderWelcome, renderEmpty } from './content.js';
 import { createRegistry, splitPath } from './registry.mjs';
 import * as opfs from './opfs.mjs';
 import { docsetToDocDb } from './docset-convert.mjs';
+import { openDocDb, DOCDB_FORMAT } from './docdb.mjs';
+import { loadCatalog, catalogRows, downloadVersion } from './catalog.mjs';
+import { catalogUrl } from './config.mjs';
 import {
     supportsDirectoryPicker, collectFromPicker, collectFromInput, collectFromZip,
-    collectFromFiles,
 } from './import.mjs';
 import {
     supportsWebAssembly, classifyBootError, degradedNotice, loadErrorNotice, importErrorMessage,
@@ -93,7 +95,7 @@ function updatePanePlaceholder() {
     if (!el.q) return;
     if (activeDocset) {
         const ds = registry?.docsets.find((d) => d.id === activeDocset);
-        el.q.placeholder = ds ? `Search in ${ds.name}…` : 'Search in docset…';
+        el.q.placeholder = ds ? `Search in ${ds.label}…` : 'Search in docset…';
     } else {
         el.q.placeholder = 'Select a docset…';
     }
@@ -147,18 +149,23 @@ function renderResults({ search, ms, raw }) {
             `<span>${raw} hit${raw === 1 ? '' : 's'}${faceted ? ` · ${current.length} shown` : ''}</span>` +
             `<span class="ms">${ms.toFixed(ms < 10 ? 1 : 0)}ms</span>`;
     } else {
-        const scopeNote = scopedDs ? ` · ${esc(scopedDs.name)}` : '';
+        const scopeNote = scopedDs ? ` · ${esc(scopedDs.label)}` : '';
         el.meta.innerHTML = `<span>browsing ${current.length.toLocaleString()} symbol${current.length === 1 ? '' : 's'}${scopeNote}</span>`;
     }
 
+    // A version badge only when the user has more than one version of a doc
+    // installed — otherwise the version is noise.
+    const perDoc = new Map();
+    for (const d of registry.docsets) if (d.doc) perDoc.set(d.doc, (perDoc.get(d.doc) || 0) + 1);
     const frag = current.slice(0, 500).map((r, i) => {
         const ds = r.docset;
         const sg = sigil(r.type);
+        const ver = ds.version && perDoc.get(ds.doc) > 1 ? ` <span class="ver">${esc(ds.version)}</span>` : '';
         return `<li class="result" id="opt-${i}" role="option" data-i="${i}" style="--brand:${ds.color}">
             ${sg.html}
             <span class="meta">
                 <span class="name">${highlightName(r.name, lastQuery)}</span>
-                <span class="sub"><b>${esc(r.type)}</b> · ${esc(ds.name)}</span>
+                <span class="sub"><b>${esc(r.type)}</b> · ${esc(ds.name)}${ver}</span>
             </span>
             <span class="docdot" aria-hidden="true"></span>
         </li>`;
@@ -465,7 +472,7 @@ function openDoc(row) {
         <div class="reader">
             <div class="reader-head">
                 <span class="rh-dot" style="background:${ds.color}"></span>
-                <span class="rh-ds">${esc(ds.name)}</span><span class="rh-sep">/</span>
+                <span class="rh-ds">${esc(ds.label)}</span><span class="rh-sep">/</span>
                 <span class="rh-type">${esc(row.type)}</span>
                 <span class="rh-name">${esc(row.name)}</span>
             </div>
@@ -549,7 +556,7 @@ function buildRail() {
     // filter the result set on/off rather than being a single-select list (a11y).
     el.docsetList.innerHTML = registry.docsets
         .map((d) => `<li><button class="rail-item" type="button" data-docset="${esc(d.id)}" aria-pressed="false" style="--brand:${d.color}">
-            <span class="dot" aria-hidden="true"></span><span class="label">${esc(d.name)}</span>
+            <span class="dot" aria-hidden="true"></span><span class="label">${esc(d.label)}</span>
             <span class="count">${d.rows.length}</span></button></li>`).join('');
 
     // Types: aggregated across all docsets.
@@ -634,8 +641,8 @@ function showFatal({ title, detail, hint }) {
 
 let importing = false;
 // Convert a collected .docset bundle (import.mjs) to one docdb file, install it
-// into OPFS, and add it to the live registry — no reload. Shared by FS-import
-// and the feed install.
+// into OPFS, and add it to the live registry — no reload. Used by every local
+// import source (folder picker, .zip, dropped .zip).
 async function importCollected(collected) {
     if (!collected) return;                      // user cancelled the OS picker
     const { meta, stats } = collected;
@@ -649,7 +656,7 @@ async function importCollected(collected) {
     toast(`Imported ${meta.name} — ${stats.files} files, ${kb.toLocaleString()} KB`, 'ok');
 }
 
-// Re-sync the in-memory views + chrome after any docset change (import, feed
+// Re-sync the in-memory views + chrome after any docset change (import, catalog
 // install, update, remove) — no page reload. Shared by every acquisition and
 // lifecycle path so they all leave the UI consistent.
 function refreshDocsetViews() {
@@ -769,19 +776,53 @@ function wireImport() {
     }
 }
 
-// ------------------------------ Manage dialog + lifecycle (M5 §9.2) ------------------------------
-// Installed docsets (remove), local import (folder / .zip), and storage usage.
-// #catalog-list is the empty slot the docdb catalog loader fills.
+// ------------------------------ Add-docs dialog + lifecycle (M5 §9.2) ------------------------------
+// Three parts: the docs catalog (one row per doc, one chip per version — click
+// to enable, disable or update), installed docs the catalog doesn't list (local
+// imports; remove), and local import (folder / .zip). A storage line sits at
+// the foot.
 
-// Remove an installed docset (two-click confirm on the button itself — no native
-// dialog). Deletes its OPFS directory + manifest entry, drops it from the live
-// registry (closing its docdb), and re-syncs the UI.
-async function removeDocsetUI(id, name) {
+const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
+// Catalog colours go into a style attribute: accept only a plain hex colour.
+const safeColor = (c) => (/^#[0-9a-f]{3,8}$/i.test(String(c)) ? c : 'var(--accent)');
+
+// The loaded catalog (or why it failed), the URL it came from, the rows last
+// rendered, and the version ids mid-download/removal. Reloaded every time the
+// dialog opens, so a newly published build shows as an update without a reload.
+const cat = { data: null, error: null, loading: false, url: '', rows: [], busy: new Set() };
+
+// The effective catalog URL, absolute ('' when none is configured).
+function resolvedCatalogUrl() {
+    const raw = catalogUrl();
+    return raw ? new URL(raw, location.href).href : '';
+}
+
+async function refreshCatalog() {
+    cat.loading = true;
+    renderCatalog();
+    try {
+        cat.url = resolvedCatalogUrl();
+        cat.data = await loadCatalog(cat.url);
+        cat.error = null;
+    } catch (e) {
+        console.warn('[zeal] docs catalog unavailable:', e);
+        cat.data = null;
+        cat.error = e;
+    } finally {
+        cat.loading = false;
+    }
+    renderCatalog();
+}
+
+// Remove an installed docset. Deletes its OPFS directory + manifest entry, drops
+// it from the live registry (closing its docdb), and re-syncs the UI.
+async function removeDocsetUI(id) {
+    const label = registry.docsets.find((d) => d.id === id)?.label || id;
     await opfs.removeDocset(id);
     registry.removeDocset(id);
     if (activeDocset === id) activeDocset = null;
     refreshDocsetViews();
-    toast(`Removed ${name}.`, 'ok');
+    toast(`Removed ${label}.`, 'ok');
     renderCatalog();
 }
 
@@ -792,44 +833,161 @@ function fmtBytes(n) {
     return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
 }
 
-// Render the manage dialog body: installed docsets (remove), an empty catalog
-// slot, local import, and storage usage.
+// Throw unless these bytes open as a docdb this build can read — checked before
+// anything is written, so a bad file never replaces a working one.
+function checkDocDb(bytes) {
+    const d = openDocDb(sqlite, bytes);
+    try {
+        if (!(d.format <= DOCDB_FORMAT)) throw new Error(`docdb format ${d.meta.format} is newer than this app reads`);
+    } finally { d.close(); }
+}
+
+// Download, verify and install one catalog version (a new one, or an update of
+// an installed one). The installed copy is only touched once the new bytes are
+// downloaded, sha256-checked and opened, so a failure leaves it as it was.
+async function installVersion(row, chip) {
+    const { entry } = chip;
+    const label = `${row.name} ${entry.version}`;
+    if (cat.busy.has(entry.id)) return;
+    if (!opfsBackend) {
+        toast('Adding docs needs the OPFS/Service-Worker backend (unavailable here).', 'err');
+        return;
+    }
+    const noRoom = `Not enough storage for ${label} (${fmtBytes(entry.size)} needed)`;
+    const est = await opfs.estimate();
+    if (est && est.quota != null && entry.size > est.quota - (est.usage || 0)) {
+        toast(noRoom, 'err');
+        return;
+    }
+    const updating = chip.state === 'update';
+    cat.busy.add(entry.id);
+    renderCatalog();
+    toast(`${updating ? 'Updating' : 'Downloading'} ${label}…`, 'info', true);
+    try {
+        const bytes = await downloadVersion(entry);
+        checkDocDb(bytes);
+        const meta = await opfs.installDocDb({
+            id: entry.id, name: row.name, color: row.color, icon: row.icon,
+            doc: row.doc, version: entry.version, release: entry.release,
+            sha256: entry.sha256, catalogUrl: cat.url,
+        }, bytes);
+        await registry.addDocset(meta);
+        refreshDocsetViews();
+        toast(`${updating ? 'Updated' : 'Added'} ${label}.`, 'ok');
+    } catch (e) {
+        console.error(`[zeal] ${updating ? 'update' : 'download'} of ${entry.id} failed:`, e);
+        toast(isQuotaError(e) ? noRoom : `Couldn't download ${label}. Try again.`, 'err');
+    } finally {
+        cat.busy.delete(entry.id);
+        renderCatalog();
+    }
+}
+
+// A chip click: off -> install, on -> remove, update -> update.
+async function onChip(id) {
+    const row = cat.rows.find((r) => r.chips.some((c) => c.id === id));
+    const chip = row?.chips.find((c) => c.id === id);
+    if (!chip || cat.busy.has(id)) return;
+    if (chip.state === 'on') {
+        cat.busy.add(id);
+        try { await removeDocsetUI(id); }
+        finally { cat.busy.delete(id); renderCatalog(); }
+    } else {
+        await installVersion(row, chip);
+    }
+}
+
+// The row's "Update" button updates every version in that row that has one,
+// one after another.
+async function onUpdateDoc(doc) {
+    const row = cat.rows.find((r) => r.doc === doc);
+    if (!row) return;
+    for (const chip of row.chips.filter((c) => c.state === 'update')) await installVersion(row, chip);
+}
+
+function chipHtml(row, c) {
+    const label = `${row.name} ${c.version}`;
+    const busy = cat.busy.has(c.id);
+    const aria = c.state === 'update' ? `${label}, update available` : label;
+    const title = c.state === 'off' ? `Add ${label} (${fmtBytes(c.size)})`
+        : c.state === 'on' ? `Remove ${label}` : `Update ${label} (${fmtBytes(c.size)})`;
+    return `<button class="ver-chip" type="button" data-act="chip" data-id="${escAttr(c.id)}"`
+        + ` data-state="${c.state}" aria-pressed="${c.state !== 'off'}" aria-label="${escAttr(aria)}"`
+        + ` title="${escAttr(title)}"${busy ? ' aria-disabled="true" aria-busy="true"' : ''}>${esc(c.version)}`
+        + `${c.state === 'update' ? '<span class="upd-dot" aria-hidden="true"></span>' : ''}</button>`;
+}
+
+function docRowHtml(r) {
+    const hasUpdate = r.chips.some((c) => c.state === 'update');
+    return `<li class="cat-row doc-row" data-doc="${escAttr(r.doc)}" style="--brand:${safeColor(r.color)}">
+        <span class="cat-icon" aria-hidden="true">${esc(r.icon || r.name.slice(0, 1))}</span>
+        <span class="cat-meta"><span class="cat-name">${esc(r.name)}</span>
+            <span class="ver-chips" role="group" aria-label="${escAttr(r.name)} versions">${r.chips.map((c) => chipHtml(r, c)).join('')}</span></span>
+        ${hasUpdate ? `<button class="cat-btn primary" type="button" data-act="update-doc" data-doc="${escAttr(r.doc)}">Update</button>` : ''}
+    </li>`;
+}
+
+// The focused control's identity, so a re-render can put focus back on it.
+function focusSelector(node) {
+    if (!node?.dataset?.act) return null;
+    const keys = ['act', 'id', 'doc', 'name'].filter((k) => node.dataset[k] != null);
+    return keys.map((k) => `[data-${k}="${CSS.escape(node.dataset[k])}"]`).join('');
+}
+
+// Render the dialog body. Async only for the storage estimate; a newer render
+// supersedes an older one still waiting on it.
+let renderToken = 0;
 async function renderCatalog() {
     if (!el.catalogBody) return;
-
-    const installed = registry.docsets.map((d) => {
-        const ver = d.meta.version ? ` <span class="cat-ver">${esc(d.meta.version)}</span>` : '';
-        return `<li class="cat-row" style="--brand:${d.color}">
-            <span class="cat-dot"></span>
-            <span class="cat-meta"><span class="cat-name">${esc(d.name)}${ver}</span>
-                <span class="cat-sub">${d.rows.length.toLocaleString()} symbols</span></span>
-            <button class="cat-btn danger" data-act="remove" data-id="${esc(d.id)}" data-name="${esc(d.name)}">Remove</button>
-        </li>`;
-    }).join('') || `<li class="cat-empty">No docsets installed yet.</li>`;
-
+    const token = ++renderToken;
     const est = await opfs.estimate();
+    if (token !== renderToken) return;
+
+    cat.rows = cat.data ? catalogRows(cat.data, registry.docsets.map((d) => d.meta)) : [];
+    const listed = new Set(cat.rows.flatMap((r) => r.chips.map((c) => c.id)));
+
+    let status = '';
+    if (cat.error) {
+        status = `<div class="cat-error" role="alert"><span>Can't reach the docs catalog. Installed docs still work.</span>
+            <button class="cat-btn" type="button" data-act="retry-catalog">Retry</button></div>`;
+    } else if (cat.loading && !cat.data) {
+        status = `<p class="cat-empty">Loading…</p>`;
+    }
+
+    // Installed docs the catalog doesn't show (local imports, versions dropped
+    // from the catalog, or everything while it can't load): removable here.
+    const others = registry.docsets.filter((d) => !listed.has(d.id));
+    const othersHtml = others.map((d) => `<li class="cat-row" style="--brand:${d.color}">
+            <span class="cat-dot"></span>
+            <span class="cat-meta"><span class="cat-name">${esc(d.label)}</span>
+                <span class="cat-sub">${d.rows.length.toLocaleString()} symbols</span></span>
+            <button class="cat-btn danger" type="button" data-act="remove" data-id="${escAttr(d.id)}" data-name="${escAttr(d.name)}">Remove</button>
+        </li>`).join('');
+
     const usage = est && est.usage != null
         ? `<div class="cat-storage">Storage used: ${fmtBytes(est.usage)}${est.quota ? ` of ${fmtBytes(est.quota)}` : ''}</div>`
         : '';
 
+    const focused = el.catalogBody.contains(document.activeElement) ? focusSelector(document.activeElement) : null;
     el.catalogBody.innerHTML = `
         <section class="cat-section">
-            <h3>Installed <span class="cat-count">${registry.docsets.length}</span></h3>
-            <ul class="cat-list">${installed}</ul>
+            <h3>Docs</h3>
+            ${status}
+            <ul class="cat-list" id="catalog-list">${cat.rows.map(docRowHtml).join('')}</ul>
         </section>
-        <section class="cat-section">
-            <h3>Browse catalog</h3>
-            <ul class="cat-list" id="catalog-list"></ul>
-        </section>
+        ${others.length ? `<section class="cat-section">
+            <h3>Installed <span class="cat-count">${others.length}</span></h3>
+            <ul class="cat-list">${othersHtml}</ul>
+        </section>` : ''}
         <section class="cat-section">
             <h3>Add from local files</h3>
             <p class="cat-import-hint">Drop a zipped .docset onto the sidebar, or pick a file below.</p>
             <div class="cat-import">
-                <button class="cat-import-btn" data-act="import-folder">
+                <button class="cat-import-btn" type="button" data-act="import-folder">
                     <span class="cat-import-icon">📁</span>
                     <span class="cat-import-label">Add folder…<span class="cat-import-sub">Pick an unpacked .docset directory</span></span>
                 </button>
-                <button class="cat-import-btn" data-act="import-zip">
+                <button class="cat-import-btn" type="button" data-act="import-zip">
                     <span class="cat-import-icon">📦</span>
                     <span class="cat-import-label">Add .zip file…<span class="cat-import-sub">Pick a zipped .docset archive</span></span>
                 </button>
@@ -838,6 +996,7 @@ async function renderCatalog() {
         <footer class="cat-foot">
             ${usage}
         </footer>`;
+    if (focused) el.catalogBody.querySelector(focused)?.focus();
 }
 
 // The control that opened the dialog — focus returns here on close (a11y: a modal
@@ -860,7 +1019,7 @@ function openCatalog() {
     lastFocused = document.activeElement;
     el.catalog.hidden = false;
     document.body.classList.add('modal-open');
-    renderCatalog();
+    refreshCatalog();
     // Move focus into the dialog (the close button is always present, even before
     // the async body renders); fall back to the dialog card itself.
     const card = el.catalog.querySelector('.modal-card');
@@ -887,11 +1046,17 @@ function wireCatalog() {
         const act = btn.dataset.act;
         if (act === 'remove') {
             // Two-click confirm, inline on the button (no native dialog).
-            if (btn.dataset.confirm) { removeDocsetUI(btn.dataset.id, btn.dataset.name); }
+            if (btn.dataset.confirm) { removeDocsetUI(btn.dataset.id); }
             else {
                 btn.dataset.confirm = '1'; btn.textContent = 'Confirm';
                 setTimeout(() => { if (btn.isConnected) { delete btn.dataset.confirm; btn.textContent = 'Remove'; } }, 2500);
             }
+        } else if (act === 'chip') {
+            onChip(btn.dataset.id);
+        } else if (act === 'update-doc') {
+            onUpdateDoc(btn.dataset.doc);
+        } else if (act === 'retry-catalog') {
+            refreshCatalog();
         } else if (act === 'import-folder') {
             closeCatalog(); pickFolder();
         } else if (act === 'import-zip') {

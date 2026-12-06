@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
+//
+// Builds the docs-catalog e2e fixtures from the pipeline's click DevDocs fixture
+// (pipeline/test/fixtures/devdocs/click), with the pipeline's own converter
+// (devdocsToDocDb). Output, under web/tests/fixtures/catalog/ (gitignored):
+//
+//   docs/click/<version>/click@<version>-<release>-f1.docdb
+//   catalog.json          click 8 (release 8.1.7) + click 7, plus a click 9
+//                         entry in a docdb format this app can't read
+//   catalog-update.json   the same, but click 8 is a newer release (8.1.8)
+//   catalog-badsha.json   click 8 points at the 8.1.7 file with a wrong sha256
+//
+// Version urls are relative to the catalog file, as the pipeline publishes them.
+
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import { devdocsToDocDb } from '../../../pipeline/devdocs-to-docdb.mjs';
+import { DOCDB_FORMAT } from '../../docdb.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const src = join(here, '..', '..', '..', 'pipeline', 'test', 'fixtures', 'devdocs', 'click');
+const out = join(here, 'catalog');
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+
+const sqlite3 = await sqlite3InitModule();
+const tmp = mkdtempSync(join(tmpdir(), 'zeal-catalog-'));
+const ROW = { doc: 'click', name: 'Click', color: '#5b8fc9', icon: 'Py' };
+
+// Convert a copy of the click fixture with its DevDocs release overridden.
+async function build(version, release) {
+    const dir = join(tmp, `${version}-${release}`);
+    cpSync(src, dir, { recursive: true });
+    const meta = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
+    writeFileSync(join(dir, 'meta.json'), JSON.stringify({ ...meta, release }));
+    const { bytes } = await devdocsToDocDb(sqlite3, dir, { doc: ROW.doc, version, color: ROW.color, icon: ROW.icon });
+    const id = `${ROW.doc}@${version}`;
+    const url = `docs/${ROW.doc}/${version}/${id}-${release}-f${DOCDB_FORMAT}.docdb`;
+    mkdirSync(dirname(join(out, url)), { recursive: true });
+    writeFileSync(join(out, url), bytes);
+    return {
+        id, version, release, url, size: bytes.byteLength,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        published: '2026-12-01T00:00:00.000Z', docdbFormat: DOCDB_FORMAT,
+    };
+}
+
+const v8 = await build('8', '8.1.7');
+const v8new = await build('8', '8.1.8');
+const v7 = await build('7', '7.1.2');
+const v9future = {
+    id: 'click@9', version: '9', release: '9.0.0', url: 'docs/click/9/click@9-9.0.0-f99.docdb',
+    size: v8.size, sha256: '0'.repeat(64), published: '2026-12-01T00:00:00.000Z', docdbFormat: DOCDB_FORMAT + 98,
+};
+
+const write = (name, versions) => writeFileSync(join(out, name), JSON.stringify({
+    format: 1, generated: '2026-12-01T00:00:00.000Z', docs: [{ ...ROW, versions }],
+}, null, 2));
+write('catalog.json', [v9future, v8, v7]);
+write('catalog-update.json', [v9future, v8new, v7]);
+write('catalog-badsha.json', [{ ...v8, sha256: 'f'.repeat(64) }, v7]);
+
+rmSync(tmp, { recursive: true, force: true });
+console.log(`catalog fixtures -> ${out}`);

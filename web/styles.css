@@ -569,6 +569,18 @@ body {
     text-overflow: ellipsis;
 }
 .result .sub b { color: var(--ink-2); font-weight: 500; }
+/* Version badge: shown only when several versions of one doc are installed. */
+.result .sub .ver {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 0 5px;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 14px;
+    color: var(--ink-2);
+}
 .result .docdot {
     width: 7px; height: 7px; border-radius: 2px;
     background: var(--brand, var(--ink-3));
@@ -1013,7 +1025,67 @@ body {
 .cat-btn.danger:hover { border-color: var(--t-enum); color: var(--t-enum); }
 .cat-btn[data-confirm] { border-color: var(--t-enum); color: var(--t-enum); }
 .cat-btn:disabled { opacity: 0.45; pointer-events: none; }
-.cat-installed { flex: none; font-size: 12px; color: var(--t-property); }
+
+/* Catalog doc rows: a text icon tile, the name, and one chip per version. */
+.doc-row { align-items: flex-start; }
+.doc-row .cat-meta { gap: 6px; }
+.doc-row .cat-btn { margin-top: 2px; }
+.cat-icon {
+    flex: none;
+    width: 26px; height: 26px;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+    border: 1px solid var(--line-strong);
+    border-left: 3px solid var(--brand, var(--accent));
+    background: var(--panel-sunken);
+    color: var(--ink-2);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    overflow: hidden;
+}
+.ver-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ver-chip {
+    position: relative;
+    font: inherit;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1;
+    min-width: 30px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line-strong);
+    background: var(--panel-sunken);
+    color: var(--ink-2);
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.ver-chip:hover { border-color: var(--accent); color: var(--accent); }
+.ver-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.ver-chip[aria-pressed="true"]:hover { filter: brightness(1.06); color: var(--accent-ink); }
+.ver-chip[aria-busy="true"] { opacity: 0.55; cursor: progress; }
+.upd-dot {
+    position: absolute;
+    top: -3px; right: -3px;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--t-macro);
+    box-shadow: 0 0 0 2px var(--panel);
+}
+.cat-error {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    border-left: 3px solid var(--t-macro);
+    background: var(--panel-sunken);
+    font-size: 12.5px;
+    color: var(--ink);
+}
+.cat-error span { flex: 1; }
 
 .cat-import-hint { margin: 0 0 10px; font-size: 11.5px; color: var(--ink-3); }
 .cat-import { display: flex; gap: 8px; }

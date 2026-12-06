@@ -22,7 +22,7 @@
 // same-origin does NOT weaken that — sandboxing is enforced by the iframe attr,
 // independent of where the bytes come from.
 
-const CACHE_VERSION = 'zeal-shell-v13';   // docdb storage: + docdb.mjs / docset-convert.mjs, − docpack / tarix
+const CACHE_VERSION = 'zeal-shell-v14';   // docs catalog: + catalog.mjs / config.mjs; catalog + .docdb fetches bypass the cache
 const DOCSET_PREFIX = '/zeal-docset/';
 
 // Local development host? On localhost we serve the shell NETWORK-FIRST so an
@@ -51,6 +51,8 @@ const SHELL = [
     './import.mjs',
     './docdb.mjs',
     './docset-convert.mjs',
+    './catalog.mjs',
+    './config.mjs',
     './styles.css',
     './manifest.webmanifest',
     './vendor/sqlite3.mjs',
@@ -175,6 +177,10 @@ async function serveDocset(reqPath) {
     return new Response(buf, { headers: { 'Content-Type': type } });
 }
 
+// catalog.json (and same-named variants such as catalog-staging.json) and any
+// .docdb file.
+const isCatalogFetch = (path) => /\/catalog[\w.-]*\.json$/.test(path) || path.endsWith('.docdb');
+
 // ── Fetch routing ─────────────────────────────────────────────────────────────
 
 self.addEventListener('fetch', (e) => {
@@ -186,6 +192,12 @@ self.addEventListener('fetch', (e) => {
         e.respondWith(serveDocset(url.pathname));
         return;
     }
+
+    // The docs catalog and docdb downloads go straight to the network, never
+    // into the shell cache: a cached catalog.json would hide every later update,
+    // and docdb files are large and end up in OPFS anyway. (Cross-origin ones,
+    // e.g. from R2, already returned above.)
+    if (isCatalogFetch(url.pathname)) return;
 
     // App shell: NETWORK-FIRST on localhost (dev), STALE-WHILE-REVALIDATE in
     // production. Both keep the cache up to date and both fall back to cache when
