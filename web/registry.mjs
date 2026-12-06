@@ -240,21 +240,49 @@ function swResolveUrl() {
         `/zeal-docset/${encodeURIComponent(docsetId)}/${relPath}`;
 }
 
+// The full symbol set the registry reads from each docdb.
+const SYMBOLS_SQL = 'SELECT name, type, path, fragment FROM searchIndex';
+
+// Throw unless an opened docdb is one the registry can load and search: a
+// format this build reads, a searchIndex whose b-tree is intact and that the
+// symbol query reads, and FUZZY_SQL compiling against it. Needs zealScore
+// registered. Cheap: one row, one statement prepare, a structural check of the
+// searchIndex table only (not the much larger files table).
+function assertLoadable(doc) {
+    if (!(doc.format <= DOCDB_FORMAT)) {
+        throw new Error(`docset format ${doc.format} is newer than this app supports (${DOCDB_FORMAT}); update the app`);
+    }
+    const check = [];
+    doc.db.exec({ sql: 'PRAGMA quick_check(searchIndex)', rowMode: 'array', callback: (r) => check.push(r[0]) });
+    if (check.join() !== 'ok') throw new Error(`docset search index is corrupt: ${check.slice(0, 3).join('; ')}`);
+    doc.db.exec({ sql: `${SYMBOLS_SQL} LIMIT 1` });
+    doc.db.prepare(FUZZY_SQL).finalize();
+}
+
+// Validate docdb bytes BEFORE they replace anything in storage, with the same
+// checks openDocset applies at load. Throws on anything the registry would
+// reject.
+export function validateDocDb(sqlite3, bytes) {
+    const doc = openDocDb(sqlite3, bytes);
+    try {
+        doc.db.createFunction('zealScore', () => 0, { arity: 2, deterministic: true });
+        assertLoadable(doc);
+    } finally { doc.close(); }
+}
+
 // Open one docset's docdb: fetch the bytes through the seam, deserialize,
-// refuse a format newer than this build reads, register zealScore, and read
-// the full symbol set.
+// register zealScore, check it is loadable (assertLoadable), and read the full
+// symbol set.
 async function openDocset(sqlite3, scoreFunction, m, resolveUrl) {
     const res = await fetch(resolveUrl(m.id, DOCDB_FILE));
     if (!res.ok) throw new Error(`docset file missing (HTTP ${res.status})`);
     const doc = openDocDb(sqlite3, new Uint8Array(await res.arrayBuffer()));
     try {
-        if (!(doc.format <= DOCDB_FORMAT)) {
-            throw new Error(`docset format ${doc.meta.format} is newer than this app supports (${DOCDB_FORMAT}); update the app`);
-        }
         doc.db.createFunction('zealScore', (_c, n, name) => scoreFunction(n, name), { arity: 2, deterministic: true });
+        assertLoadable(doc);
         const rows = [];
         doc.db.exec({
-            sql: 'SELECT name, type, path, fragment FROM searchIndex',
+            sql: SYMBOLS_SQL,
             rowMode: 'object',
             callback: (r) => rows.push({ name: r.name, type: r.type, path: r.path, fragment: r.fragment }),
         });

@@ -428,3 +428,33 @@ test('Remove is locked while that version is updating; the update lands cleanly'
     await expect(page.locator('#q')).toBeEnabled({ timeout: 20_000 });
     await expect(page.locator('#docsetList .rail-item .label')).toHaveText(['Click 8']);
 });
+
+test('an update whose search index is missing is refused before it replaces the install', async ({ page }) => {
+    await bootApp(page);
+    await useCatalog(page, 'catalog.json');
+    await openDialog(page);
+    await chip(page, 'click@8').click();
+    await expect(chip(page, 'click@8')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    const before = (await manifest(page))[0];
+    await closeDialog(page);
+
+    // Checksum matches; meta + files are fine; searchIndex was dropped.
+    await useCatalog(page, 'catalog-badindex.json');
+    await openDialog(page);
+    await expect(chip(page, 'click@8')).toHaveAttribute('data-state', 'update');
+    await row(page, 'click').locator('[data-act="update-doc"]').click();
+    await expect(page.locator('#toast')).toHaveText("Couldn't download Click 8. Try again.", { timeout: 15_000 });
+    await expect(chip(page, 'click@8')).toHaveAttribute('data-state', 'update');
+    expect(await manifest(page)).toEqual([before]);
+    await closeDialog(page);
+
+    // The old 8 still searches and reads, live and after a reload.
+    for (const reload of [false, true]) {
+        if (reload) { await page.reload(); await expect(page.locator('#q')).toBeEnabled({ timeout: 20_000 }); }
+        await expect(page.locator('#docsetList .rail-item .label')).toHaveText(['Click 8']);
+        await search(page, 'click.command');
+        await expect(results(page)).toHaveCount(1);
+        await results(page).first().click();
+        await expect(page.frameLocator('.reader-frame').locator('.fixture-release')).toHaveText('Release 8.1.7');
+    }
+});

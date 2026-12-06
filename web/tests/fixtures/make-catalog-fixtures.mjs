@@ -12,6 +12,8 @@
 //   catalog-badsha.json   click 8 points at the 8.1.7 file with a wrong sha256
 //   catalog-badcolor.json click with a colour that tries to break out of a
 //                         style attribute
+//   catalog-badindex.json click 8 is a newer build whose sha256 matches but whose
+//                         searchIndex table was dropped (meta + files intact)
 //
 // Every page carries "Release <release>" so a spec can tell which build it is
 // reading, and the 8.1.8 build adds one symbol (click.group) that 8.1.7 lacks.
@@ -25,7 +27,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { devdocsToDocDb } from '../../../pipeline/devdocs-to-docdb.mjs';
-import { DOCDB_FORMAT } from '../../docdb.mjs';
+import { DOCDB_FORMAT, openDocDb } from '../../docdb.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', '..', '..', 'pipeline', 'test', 'fixtures', 'devdocs', 'click');
@@ -70,12 +72,28 @@ const v9future = {
     size: v8.size, sha256: '0'.repeat(64), published: '2026-12-01T00:00:00.000Z', docdbFormat: DOCDB_FORMAT + 98,
 };
 
+// The 8.1.8 build with its searchIndex dropped: a well-formed, checksummed
+// docdb the registry can't search.
+function withoutIndex(good) {
+    const doc = openDocDb(sqlite3, new Uint8Array(readFileSync(join(out, good.url))));
+    let bytes;
+    try {
+        doc.db.exec('DROP TABLE searchIndex');
+        bytes = sqlite3.capi.sqlite3_js_db_export(doc.db.pointer);
+    } finally { doc.close(); }
+    const url = `docs/click/8/click@8-8.1.8-noindex-f${DOCDB_FORMAT}.docdb`;
+    writeFileSync(join(out, url), bytes);
+    return { ...good, url, size: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+const v8noindex = withoutIndex(v8new);
+
 const write = (name, versions, row = ROW) => writeFileSync(join(out, name), JSON.stringify({
     format: 1, generated: '2026-12-01T00:00:00.000Z', docs: [{ ...row, versions }],
 }, null, 2));
 write('catalog.json', [v9future, v8, v7]);
 write('catalog-update.json', [v9future, v8new, v7]);
 write('catalog-badsha.json', [{ ...v8, sha256: 'f'.repeat(64) }, v7]);
+write('catalog-badindex.json', [v8noindex, v7]);
 write('catalog-badcolor.json', [v8, v7], { ...ROW, color: 'red" onfocus="window.__pwned=1" x="' });
 
 rmSync(tmp, { recursive: true, force: true });

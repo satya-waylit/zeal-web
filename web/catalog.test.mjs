@@ -8,8 +8,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { loadCatalog, catalogRows, downloadVersion } from './catalog.mjs';
-import { DOCDB_FORMAT } from './docdb.mjs';
-import { safeColor, DEFAULT_COLOR } from './registry.mjs';
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import { DOCDB_FORMAT, buildDocDb, openDocDb } from './docdb.mjs';
+import { safeColor, DEFAULT_COLOR, validateDocDb } from './registry.mjs';
 
 let pass = 0;
 async function t(name, fn) {
@@ -103,6 +104,27 @@ await t('safeColor: keeps plain hex, replaces anything that could leave a style 
     for (const bad of ['red" onfocus="x', 'red', 'url(x)', '#12345g', '', null, undefined, '#336699;color:red']) {
         assert.equal(safeColor(bad), DEFAULT_COLOR, String(bad));
     }
+});
+
+const sqlite3 = await sqlite3InitModule();
+const good = await buildDocDb(sqlite3, {
+    meta: { id: 'v@1', name: 'V' },
+    entries: [{ name: 'thing', type: 'Function', path: 'a.html', fragment: null }],
+    files: [{ path: 'a.html', data: new TextEncoder().encode('<p>a</p>') }],
+});
+// Re-export a copy of `good` after running `sql` on it.
+function mutate(sql) {
+    const d = openDocDb(sqlite3, good);
+    try { d.db.exec(sql); return sqlite3.capi.sqlite3_js_db_export(d.db.pointer); } finally { d.close(); }
+}
+
+await t('validateDocDb: a good docdb passes', () => { validateDocDb(sqlite3, good); });
+
+await t('validateDocDb: rejects a dropped or reshaped searchIndex, and a newer format', () => {
+    assert.throws(() => validateDocDb(sqlite3, mutate('DROP TABLE searchIndex')));
+    assert.throws(() => validateDocDb(sqlite3, mutate(
+        'DROP TABLE searchIndex; CREATE TABLE searchIndex(id INTEGER PRIMARY KEY, name TEXT)')));
+    assert.throws(() => validateDocDb(sqlite3, mutate(`UPDATE meta SET value='${DOCDB_FORMAT + 1}' WHERE key='format'`)), /newer/);
 });
 
 console.log(`catalog.test — ${pass} passed${process.exitCode ? ', FAILURES above' : ''}`);

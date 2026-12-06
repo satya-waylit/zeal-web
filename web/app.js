@@ -10,10 +10,9 @@
 import sqlite3InitModule from './vendor/sqlite3.mjs';
 import { score, scoreFunction } from './fuzzy.mjs';
 import { renderWelcome, renderEmpty } from './content.js';
-import { createRegistry, splitPath, safeColor } from './registry.mjs';
+import { createRegistry, splitPath, safeColor, validateDocDb } from './registry.mjs';
 import * as opfs from './opfs.mjs';
 import { docsetToDocDb } from './docset-convert.mjs';
-import { openDocDb, DOCDB_FORMAT } from './docdb.mjs';
 import { loadCatalog, catalogRows, downloadVersion } from './catalog.mjs';
 import { catalogUrl } from './config.mjs';
 import {
@@ -874,13 +873,11 @@ function fmtBytes(n) {
     return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
 }
 
-// Throw unless these bytes open as a docdb this build can read — checked before
-// anything is written, so a bad file never replaces a working one.
+// Throw unless these bytes are a docdb the registry can load and search — the
+// registry's own check, run before anything is written, so a bad file never
+// replaces a working one.
 function checkDocDb(bytes) {
-    const d = openDocDb(sqlite, bytes);
-    try {
-        if (!(d.format <= DOCDB_FORMAT)) throw new Error(`docdb format ${d.format} is newer than this app reads`);
-    } finally { d.close(); }
+    validateDocDb(sqlite, bytes);
 }
 
 // Download, verify and install one catalog version (a new one, or an update of
