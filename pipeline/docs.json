@@ -108,7 +108,8 @@
     "keep": 3,
     "eol": null,
     "color": "#00849c",
-    "icon": "Go"
+    "icon": "Go",
+    "prepare": "curl -sf http://localhost:6060/pkg/ >/dev/null && exit 0; go install golang.org/x/tools/cmd/godoc@latest; GODOC=\"$(go env GOPATH)/bin/godoc\"; nohup setsid \"$GODOC\" -http=:6060 </dev/null >/tmp/godoc.log 2>&1 & for i in $(seq 1 120); do curl -sf http://localhost:6060/pkg/ >/dev/null && exit 0; sleep 1; done; echo 'godoc did not answer on :6060 within 120s' >&2; tail -n 50 /tmp/godoc.log >&2; exit 1"
   },
   {
     "doc": "rust",

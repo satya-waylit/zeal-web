@@ -88,17 +88,28 @@ fake scraper (`ZEAL_FAKE_SCRAPER`) ignores it.
 
 Some DevDocs scrapers don't crawl a website. DevDocs' `FileScraper` reads files under the
 checkout (by default `docs/<scraper name>...`), and some scrapers read a local server
-instead. From memory (not verified here, since DevDocs can't be checked offline), these
-recipes probably need a `prepare` step:
+instead.
 
-- `python`, `bash`, `redis` - likely `FileScraper`s that read downloaded docs from the
-  checkout's `docs/` directory.
-- `go` - likely scrapes a locally running `godoc` server.
+- `go` has a `prepare`. DevDocs' Go scraper reads a local `godoc` at
+  `http://localhost:6060/pkg/`. The step skips everything if that URL already answers.
+  Otherwise it does three things:
+  - installs godoc with the runner's Go (`go install golang.org/x/tools/cmd/godoc@latest`,
+    giving `$(go env GOPATH)/bin/godoc`);
+  - starts godoc detached on :6060 (`nohup setsid ... </dev/null >/tmp/godoc.log 2>&1 &`).
+    The redirects matter: they let the prepare shell exit while the server keeps running
+    for `thor docs:generate`, without the server holding the parent's pipes open;
+  - polls `/pkg/` for up to 120 s, and fails, printing the tail of `/tmp/godoc.log`, if it
+    never answers.
 
-No `prepare` is set in `docs.json` yet: until one is, these docs fail and are skipped in each
-run. Before setting one, check the recipe's scraper class in DevDocs'
-`lib/docs/scrapers/` (`FileScraper` vs `UrlScraper`, and its `options[:...]` or source path
-comments) for exactly what it expects and where; don't guess download URLs.
+  This was checked locally (Go 1.27): godoc installs and serves `/pkg/`, and `runPrepare`
+  returns with the server still running. It has not been run in CI yet, and the full Go
+  scrape has not been run.
+- `python`, `bash`, `redis` still have no `prepare`. They are probably `FileScraper`s that
+  read downloaded docs from the checkout's `docs/` directory (from memory, not verified,
+  since DevDocs can't be checked offline). Until each has one, those docs fail and are
+  skipped in each run. Before setting one, check the recipe's scraper class in DevDocs'
+  `lib/docs/scrapers/` (`FileScraper` vs `UrlScraper`, and its `options[:...]` or source
+  path comments) for exactly what it expects and where; don't guess download URLs.
 
 ## Overlay scrapers
 

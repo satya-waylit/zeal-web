@@ -59,6 +59,13 @@ for (const r of recipes) {
   assert.ok(r.prepare === undefined || (typeof r.prepare === 'string' && r.prepare.trim() !== ''), `${r.doc} prepare`);
 }
 assert.equal(recipes.find((r) => r.doc === 'javascript').series, 'none');
+// go: DevDocs' scraper reads a local godoc on :6060, which prepare starts
+// detached with its stdio redirected (so the prepare shell can exit).
+const goPrep = recipes.find((r) => r.doc === 'go').prepare;
+assert.match(goPrep, /go install golang\.org\/x\/tools\/cmd\/godoc@latest/);
+assert.match(goPrep, /nohup setsid "\$GODOC" -http=:6060 <\/dev\/null >\S+ 2>&1 &/);
+assert.match(goPrep, /curl -sf http:\/\/localhost:6060\/pkg\//);
+assert.match(goPrep, /seq 1 120/);
 assert.equal(recipes.find((r) => r.doc === 'django-crispy-forms').overlay, true);
 assert.equal(new Set(recipes.map((r) => r.doc)).size, recipes.length);
 

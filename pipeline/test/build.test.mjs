@@ -4,7 +4,7 @@
 // Oracle for build.mjs run() with an in-memory store and a fake scraper.
 //   node pipeline/test/build.test.mjs
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -104,6 +104,18 @@ r = await run({ ...base, devdocs: co, store: s11, recipes: [recipe('prep', { pre
 if (prevFake !== undefined) process.env.ZEAL_FAKE_SCRAPER = prevFake;
 ok(/prepare for "prep" failed \(exit 3\)/.test(r.results[0].error ?? '') && r.results[1].action === 'new' && r.exitCode === 0,
   'failing prepare fails only that doc');
+// A prepare that starts a detached server (the go recipe's godoc) must not keep
+// run() waiting on it: prepare returns once its own shell exits.
+const s12 = mem();
+const t12 = Date.now();
+r = await run({ ...base, devdocs: co, store: s12,
+  recipes: [recipe('bg', { prepare: 'nohup setsid sleep 30 </dev/null >/dev/null 2>&1 & echo $! > bg.pid' })],
+  runScraper: async (rc, checkout) => { runPrepare(rc, checkout); return scraperFor()(); } });
+const bgPid = Number(readFileSync(join(co, 'bg.pid'), 'utf8'));
+let bgAlive = false; try { process.kill(bgPid, 0); bgAlive = true; } catch { /* gone */ }
+ok(r.results[0].action === 'new' && Date.now() - t12 < 10_000 && bgAlive,
+  `prepare with a detached background process returns promptly (${Date.now() - t12}ms) and leaves it running`);
+try { process.kill(bgPid); } catch { /* already gone */ }
 process.env.ZEAL_FAKE_SCRAPER = fixture;
 let fakeDir; try { fakeDir = await defaultRunScraper(recipe('click', { prepare: 'exit 9' }), co); } finally { if (prevFake === undefined) delete process.env.ZEAL_FAKE_SCRAPER; else process.env.ZEAL_FAKE_SCRAPER = prevFake; }
 ok(fakeDir && existsSync(join(fakeDir, 'meta.json')), 'fake scraper ignores prepare');

@@ -201,12 +201,13 @@ release.*** The work, by bucket:
 4. ⬜ **A custom domain** for the bucket, so the catalog URL stays stable if the
    storage host changes (the r2.dev URL is rate-limited and not meant for
    production).
-5. ⬜ **Set verified `prepare` steps for python, bash, redis, go** — their DevDocs
-   scrapers most likely read local sources (a `FileScraper` reading `docs/<slug>` in
-   the checkout, or a local `godoc` server for Go), so they fail until a recipe
-   `prepare` command fetches them. Check each scraper in DevDocs'
-   `lib/docs/scrapers/` and set `prepare` in `pipeline/docs.json`
-   (`pipeline/README.md`, "Recipes that need local sources").
+5. ⬜ **Set verified `prepare` steps for python, bash, redis; verify go in CI** —
+   go now has a `prepare` that starts a local `godoc` on :6060 for DevDocs' Go
+   scraper (checked locally, unverified until the first CI run). python, bash and
+   redis most likely use a `FileScraper` reading `docs/<slug>` in the checkout, so
+   they fail until a recipe `prepare` command fetches those sources. Check each
+   scraper in DevDocs' `lib/docs/scrapers/` and set `prepare` in
+   `pipeline/docs.json` (`pipeline/README.md`, "Recipes that need local sources").
 
 ## Sequencing
 
