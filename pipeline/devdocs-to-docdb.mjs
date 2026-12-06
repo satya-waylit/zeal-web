@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Waylit
+// SPDX-License-Identifier: MIT
+//
+// Convert a DevDocs scraper output directory (meta.json, index.json, db.json)
+// into a single-file docdb. Pages become complete HTML documents that link a
+// relative `_zeal/doc.css`; DevDocs' own `._attribution` block stays in the page.
+
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { buildDocDb } from '../web/docdb.mjs';
+
+const DOC_CSS_PATH = '_zeal/doc.css';
+const enc = (s) => new TextEncoder().encode(s);
+const ASSET_EXT = /\.(?:png|jpe?g|gif|svg|webp|ico|css|js|mjs|json|pdf|zip|gz|tgz|txt|xml|woff2?|ttf)$/i;
+
+// Insert `.html` before any `#fragment` on same-doc relative targets.
+export function rewriteHref(href) {
+    if (!href || href.startsWith('#') || href.startsWith('/') || href.startsWith('?')) return href;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) return href; // scheme
+    const hash = href.indexOf('#');
+    const base = hash < 0 ? href : href.slice(0, hash);
+    const frag = hash < 0 ? '' : href.slice(hash);
+    if (!base || base.endsWith('/') || /\.html?$/i.test(base) || ASSET_EXT.test(base)) return href;
+    if (base.includes('?')) return href;
+    return `${base}.html${frag}`;
+}
+
+export function rewriteLinks(html) {
+    return html.replace(/(<a\b[^>]*?\shref=)(["'])(.*?)\2/gi, (_m, pre, q, v) => `${pre}${q}${rewriteHref(v)}${q}`);
+}
+
+const cssHref = (pagePath) => `${'../'.repeat(pagePath.split('/').length - 1)}${DOC_CSS_PATH}`;
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+function wrapPage(pagePath, title, partial) {
+    return `<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>${esc(title)}</title>`
+        + `<meta name="viewport" content="width=device-width, initial-scale=1">`
+        + `<link rel="stylesheet" href="${cssHref(pagePath)}"></head>`
+        + `<body><main class="_zeal-doc">${rewriteLinks(partial)}</main></body></html>`;
+}
+
+export async function devdocsToDocDb(sqlite3, dir, { doc, version, color, icon, devdocsCommit } = {}) {
+    const json = async (f) => JSON.parse(await readFile(`${dir}/${f}`, 'utf8'));
+    const [dm, index, db] = await Promise.all([json('meta.json'), json('index.json'), json('db.json')]);
+    const slug = doc || dm.slug;
+    const ver = version ?? dm.release ?? '';
+
+    const files = [];
+    for (const [pagePath, partial] of Object.entries(db)) {
+        files.push({ path: `${pagePath}.html`, data: enc(wrapPage(pagePath, dm.name, partial)) });
+    }
+    files.push({ path: DOC_CSS_PATH, data: await readFile(fileURLToPath(new URL('../web/doc.css', import.meta.url))) });
+
+    const entries = index.entries.map((e) => {
+        const h = e.path.indexOf('#');
+        const p = h < 0 ? e.path : e.path.slice(0, h);
+        return { name: e.name, type: e.type, path: `${p}.html`, fragment: h < 0 ? null : e.path.slice(h + 1) };
+    });
+
+    const firstAttr = Object.values(db).map((h) => /class="_attribution-p">([\s\S]*?)<\/p>/.exec(h)?.[1]).find(Boolean);
+    const meta = {
+        id: `${slug}@${ver}`, name: dm.name, source: 'devdocs', version: ver,
+        release: dm.release, color, icon, documents: '',
+        links: dm.links ? JSON.stringify(dm.links) : undefined,
+        attribution: firstAttr ? firstAttr.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&copy;/g, '©').trim() : undefined,
+        devdocs_commit: devdocsCommit, built_at: new Date().toISOString(),
+    };
+    for (const k of Object.keys(meta)) if (meta[k] == null) delete meta[k];
+    return { bytes: await buildDocDb(sqlite3, { meta, entries, files }), meta };
+}
