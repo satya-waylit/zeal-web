@@ -44,6 +44,7 @@ node pipeline/test/devdocs-to-docdb.test.mjs  # DevDocs output -> docdb
 node pipeline/test/versions.test.mjs      # series rules + keep/prune
 node pipeline/test/catalog.test.mjs       # catalog model (pipeline side)
 node pipeline/test/build.test.mjs         # build CLI, dry run
+node pipeline/test/seam.test.mjs          # pipeline run -> catalog -> download -> search
 node web/failures.test.mjs                # failure-state classification
 node web/a11y-contrast.test.mjs           # WCAG AA contrast of design tokens (both themes)
 
