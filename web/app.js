@@ -1060,6 +1060,7 @@ function openCatalog() {
     if (!el.catalog) return;
     lastFocused = document.activeElement;
     el.catalog.hidden = false;
+    el.getDocsets?.setAttribute('aria-expanded', 'true');
     document.body.classList.add('modal-open');
     refreshCatalog();
     // Move focus into the dialog (the close button is always present, even before
@@ -1070,6 +1071,7 @@ function openCatalog() {
 function closeCatalog() {
     if (!el.catalog) return;
     el.catalog.hidden = true;
+    el.getDocsets?.setAttribute('aria-expanded', 'false');
     document.body.classList.remove('modal-open');
     // Return focus to the trigger so keyboard/AT users land where they left off.
     if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus();
@@ -1127,8 +1129,16 @@ function move(delta) {
     applySelection();
 }
 
+// True while the user is typing in a text field, where "/" is just a character.
+function typingInField() {
+    const a = document.activeElement;
+    return !!a && (a.isContentEditable || a.tagName === 'TEXTAREA'
+        || (a.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'submit', 'reset'].includes(a.type)));
+}
+
 function onKey(e) {
-    if (e.key === '/' && document.activeElement !== el.q) {
+    // "/" jumps to the all-docs search from anywhere but a text field.
+    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !typingInField()) {
         e.preventDefault(); focusSearch(); return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); focusSearch(); return; }

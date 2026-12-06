@@ -9,12 +9,24 @@ import { installFixtures, search, results } from './helpers.mjs';
 
 test.beforeEach(async ({ page }) => { await installFixtures(page); });
 
-test('"/" focuses the search field from anywhere', async ({ page }) => {
-    await page.locator('body').click();          // move focus off the input
+test('"/" focuses the all-docs search field from anywhere', async ({ page }) => {
+    await page.locator('body').click();          // move focus off the inputs
     await page.keyboard.press('/');
-    await expect(page.locator('#q')).toBeFocused();
+    // "/" targets the header's all-docs search (#global-q), like Cmd/Ctrl+K.
+    await expect(page.locator('#global-q')).toBeFocused();
     // The "/" itself must not be typed into the field.
-    await expect(page.locator('#q')).toHaveValue('');
+    await expect(page.locator('#global-q')).toHaveValue('');
+});
+
+test('"/" types normally inside a search field', async ({ page }) => {
+    for (const id of ['#global-q', '#q']) {
+        const field = page.locator(id);
+        await field.click();
+        await page.keyboard.type('a/b');
+        await expect(field).toHaveValue('a/b');
+        await expect(field).toBeFocused();
+        await field.fill('');
+    }
 });
 
 test('ArrowDown / ArrowUp move the selection', async ({ page }) => {
