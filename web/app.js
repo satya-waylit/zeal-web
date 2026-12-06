@@ -10,7 +10,7 @@
 import sqlite3InitModule from './vendor/sqlite3.mjs';
 import { score, scoreFunction } from './fuzzy.mjs';
 import { renderWelcome, renderEmpty } from './content.js';
-import { createRegistry, splitPath } from './registry.mjs';
+import { createRegistry, splitPath, safeColor } from './registry.mjs';
 import * as opfs from './opfs.mjs';
 import { docsetToDocDb } from './docset-convert.mjs';
 import { openDocDb, DOCDB_FORMAT } from './docdb.mjs';
@@ -783,8 +783,6 @@ function wireImport() {
 // the foot.
 
 const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
-// Catalog colours go into a style attribute: accept only a plain hex colour.
-const safeColor = (c) => (/^#[0-9a-f]{3,8}$/i.test(String(c)) ? c : 'var(--accent)');
 
 // The loaded catalog (or why it failed), the URL it came from, the rows last
 // rendered, and the version ids mid-download/removal. Reloaded every time the
@@ -838,7 +836,7 @@ function fmtBytes(n) {
 function checkDocDb(bytes) {
     const d = openDocDb(sqlite, bytes);
     try {
-        if (!(d.format <= DOCDB_FORMAT)) throw new Error(`docdb format ${d.meta.format} is newer than this app reads`);
+        if (!(d.format <= DOCDB_FORMAT)) throw new Error(`docdb format ${d.format} is newer than this app reads`);
     } finally { d.close(); }
 }
 
@@ -853,21 +851,23 @@ async function installVersion(row, chip) {
         toast('Adding docs needs the OPFS/Service-Worker backend (unavailable here).', 'err');
         return;
     }
-    const noRoom = `Not enough storage for ${label} (${fmtBytes(entry.size)} needed)`;
-    const est = await opfs.estimate();
-    if (est && est.quota != null && entry.size > est.quota - (est.usage || 0)) {
-        toast(noRoom, 'err');
-        return;
-    }
-    const updating = chip.state === 'update';
+    // Claimed synchronously, before the first await, so a double click (or a
+    // chip click during a row update) can't start a second download.
     cat.busy.add(entry.id);
-    renderCatalog();
-    toast(`${updating ? 'Updating' : 'Downloading'} ${label}…`, 'info', true);
+    const noRoom = `Not enough storage for ${label} (${fmtBytes(entry.size)} needed)`;
+    const updating = chip.state === 'update';
     try {
+        const est = await opfs.estimate();
+        if (est && est.quota != null && entry.size > est.quota - (est.usage || 0)) {
+            toast(noRoom, 'err');
+            return;
+        }
+        renderCatalog();
+        toast(`${updating ? 'Updating' : 'Downloading'} ${label}…`, 'info', true);
         const bytes = await downloadVersion(entry);
         checkDocDb(bytes);
         const meta = await opfs.installDocDb({
-            id: entry.id, name: row.name, color: row.color, icon: row.icon,
+            id: entry.id, name: row.name, color: safeColor(row.color), icon: row.icon,
             doc: row.doc, version: entry.version, release: entry.release,
             sha256: entry.sha256, catalogUrl: cat.url,
         }, bytes);
@@ -899,21 +899,29 @@ async function onChip(id) {
 
 // The row's "Update" button updates every version in that row that has one,
 // one after another.
+const updatingDocs = new Set();
 async function onUpdateDoc(doc) {
     const row = cat.rows.find((r) => r.doc === doc);
-    if (!row) return;
-    for (const chip of row.chips.filter((c) => c.state === 'update')) await installVersion(row, chip);
+    if (!row || updatingDocs.has(doc)) return;
+    updatingDocs.add(doc);
+    try {
+        for (const chip of row.chips.filter((c) => c.state === 'update')) await installVersion(row, chip);
+    } finally { updatingDocs.delete(doc); }
 }
 
+// A chip shows the version, and — when clicking it would download (off or
+// update) — the download size, muted. The accessible name carries both.
 function chipHtml(row, c) {
     const label = `${row.name} ${c.version}`;
     const busy = cat.busy.has(c.id);
-    const aria = c.state === 'update' ? `${label}, update available` : label;
-    const title = c.state === 'off' ? `Add ${label} (${fmtBytes(c.size)})`
-        : c.state === 'on' ? `Remove ${label}` : `Update ${label} (${fmtBytes(c.size)})`;
+    const size = c.state === 'on' ? '' : fmtBytes(c.size);
+    const aria = [label, c.state === 'update' ? 'update available' : '', size].filter(Boolean).join(', ');
+    const title = c.state === 'off' ? `Add ${label}` : c.state === 'on' ? `Remove ${label}` : `Update ${label}`;
     return `<button class="ver-chip" type="button" data-act="chip" data-id="${escAttr(c.id)}"`
         + ` data-state="${c.state}" aria-pressed="${c.state !== 'off'}" aria-label="${escAttr(aria)}"`
-        + ` title="${escAttr(title)}"${busy ? ' aria-disabled="true" aria-busy="true"' : ''}>${esc(c.version)}`
+        + ` title="${escAttr(title)}"${busy ? ' aria-disabled="true" aria-busy="true"' : ''}>`
+        + `<span class="ver-num">${esc(c.version)}</span>`
+        + `${size ? `<span class="ver-size">${esc(size)}</span>` : ''}`
         + `${c.state === 'update' ? '<span class="upd-dot" aria-hidden="true"></span>' : ''}</button>`;
 }
 

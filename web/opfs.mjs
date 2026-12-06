@@ -61,6 +61,16 @@ export async function listDocsets() {
     return JSON.parse(await readText('docsets/index.json')).docsets || [];
 }
 
+// Every manifest change (install, remove, legacy clear) is a read-modify-write
+// of docsets/index.json. They run one at a time through this chain, so two
+// installs, or a remove during a download, can't interleave and drop an entry.
+let manifestChain = Promise.resolve();
+function withManifestLock(fn) {
+    const run = manifestChain.then(fn, fn);
+    manifestChain = run.catch(() => {});
+    return run;
+}
+
 async function writeManifest(list) {
     await writeFile('docsets/index.json', JSON.stringify({ docsets: list }, null, 2));
 }
@@ -100,27 +110,31 @@ function manifestEntry(meta) {
 export async function installDocDb(meta, bytes) {
     if (!meta || !meta.id) throw new Error('installDocDb: meta.id is required');
     const entry = manifestEntry(meta);
-    await writeFile(`docsets/${entry.id}/doc.docdb`, bytes);
-    const dir = await (await (await root()).getDirectoryHandle('docsets')).getDirectoryHandle(entry.id);
-    for await (const name of dir.keys()) {
-        if (name !== 'doc.docdb') await dir.removeEntry(name, { recursive: true });
-    }
-    const list = (await listDocsets()).filter((m) => m.id !== entry.id);
-    list.push(entry);
-    await writeManifest(list);
-    return entry;
+    return withManifestLock(async () => {
+        await writeFile(`docsets/${entry.id}/doc.docdb`, bytes);
+        const dir = await (await (await root()).getDirectoryHandle('docsets')).getDirectoryHandle(entry.id);
+        for await (const name of dir.keys()) {
+            if (name !== 'doc.docdb') await dir.removeEntry(name, { recursive: true });
+        }
+        const list = (await listDocsets()).filter((m) => m.id !== entry.id);
+        list.push(entry);
+        await writeManifest(list);
+        return entry;
+    });
 }
 
 // Remove every docset an older build installed (a manifest entry without
 // `docdb`) together with its directory. Returns the removed docsets' names, so
 // the caller can tell the user once; [] when there was nothing to clear.
-export async function clearLegacy() {
-    const list = await listDocsets();
-    const legacy = list.filter((m) => !m.docdb);
-    if (!legacy.length) return [];
-    for (const m of legacy) if (m.id) await removePath(`docsets/${m.id}`);
-    await writeManifest(list.filter((m) => m.docdb));
-    return legacy.map((m) => m.name || m.id);
+export function clearLegacy() {
+    return withManifestLock(async () => {
+        const list = await listDocsets();
+        const legacy = list.filter((m) => !m.docdb);
+        if (!legacy.length) return [];
+        for (const m of legacy) if (m.id) await removePath(`docsets/${m.id}`);
+        await writeManifest(list.filter((m) => m.docdb));
+        return legacy.map((m) => m.name || m.id);
+    });
 }
 
 // ── Removal ──────────────────────────────────────────────────────────────────
@@ -143,11 +157,13 @@ export async function removePath(path) {
 // Uninstall a docset: remove its directory and rewrite the manifest without it.
 // Returns the new docset list. The caller (app.js) drops it from the live
 // registry.
-export async function removeDocset(id) {
-    await removePath(`docsets/${id}`);
-    const list = (await listDocsets()).filter((m) => m.id !== id);
-    await writeManifest(list);
-    return list;
+export function removeDocset(id) {
+    return withManifestLock(async () => {
+        await removePath(`docsets/${id}`);
+            const list = (await listDocsets()).filter((m) => m.id !== id);
+            await writeManifest(list);
+            return list;
+    });
 }
 
 // Best-effort storage usage ({ usage, quota } in bytes, or null) for the manage

@@ -53,12 +53,20 @@ export const DOCDB_FILE = 'doc.docdb';
 // merged set is capped at the same figure after the cross-docset re-sort.
 const MERGED_LIMIT = 1000;
 
+// A docset's brand colour ends up in style attributes (rail, results, reader
+// head), and it comes from catalogs and imported bundles: accept only a plain
+// hex colour, else a neutral default.
+export const DEFAULT_COLOR = '#8b909c';
+export function safeColor(c) {
+    return /^#[0-9a-f]{3,8}$/i.test(String(c ?? '')) ? c : DEFAULT_COLOR;
+}
+
 // One loaded docset: its metadata + open docdb + cached symbol set.
 class Docset {
     constructor(meta, doc, allRows) {
         this.id = meta.id;
         this.name = meta.name;
-        this.color = meta.color;
+        this.color = safeColor(meta.color);
         this.icon = meta.icon;
         // Catalog docs carry their doc slug and version; one doc can have several
         // versions installed, each its own docset ("Click 8", "Click 7"). Local

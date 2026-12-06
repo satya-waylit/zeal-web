@@ -50,8 +50,16 @@ test('the dialog lists catalog docs, installed local docs and local import; no f
     await expect(row(page, 'click')).toContainText('Click');
     await expect(row(page, 'click').locator('.cat-icon')).toHaveText('Py');
     // 9 is published in a docdb format this app can't read: not offered.
-    await expect(row(page, 'click').locator('button[data-act="chip"]')).toHaveText(['8', '7']);
+    await expect(row(page, 'click').locator('button[data-act="chip"] .ver-num')).toHaveText(['8', '7']);
     await expect(chip(page, 'click@8')).toHaveAttribute('aria-pressed', 'false');
+    // Each off chip shows its download size, and its accessible name says it too.
+    const SIZE = /^\d+(\.\d)? KB$/;
+    for (const id of ['click@8', 'click@7']) {
+        await expect(chip(page, id).locator('.ver-size')).toBeVisible();
+        await expect(chip(page, id).locator('.ver-size')).toHaveText(SIZE);
+        const size = await chip(page, id).locator('.ver-size').textContent();
+        await expect(chip(page, id)).toHaveAccessibleName(`Click ${id.split('@')[1]}, ${size}`);
+    }
     await expect(row(page, 'click').locator('[data-act="update-doc"]')).toHaveCount(0);
 
     // The fixture docset isn't in the catalog: it stays removable on its own.
@@ -123,13 +131,16 @@ test('a newer release shows as an update and "Update" replaces it', async ({ pag
     await chip(page, 'click@8').click();
     await expect(chip(page, 'click@8')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
     await closeDialog(page);
+    await search(page, 'click.group');            // only in the 8.1.8 build
+    await expect(results(page)).toHaveCount(0);
 
     await useCatalog(page, 'catalog-update.json');
     await openDialog(page);
     const c8 = chip(page, 'click@8');
     await expect(c8).toHaveAttribute('data-state', 'update');
     await expect(c8).toHaveAttribute('aria-pressed', 'true');
-    await expect(c8).toHaveAttribute('aria-label', /update available/i);
+    await expect(c8).toHaveAccessibleName(/^Click 8, update available, \d+(\.\d)? KB$/);
+    await expect(c8.locator('.ver-size')).toBeVisible();
     await expect(c8.locator('.upd-dot')).toBeAttached();
     const update = row(page, 'click').locator('[data-act="update-doc"]');
     await expect(update).toHaveText('Update');
@@ -141,6 +152,15 @@ test('a newer release shows as an update and "Update" replaces it', async ({ pag
     expect([m.id, m.release]).toEqual(['click@8', '8.1.8']);
     await closeDialog(page);
     await expect(page.locator('#docsetList .rail-item .label')).toHaveText(['Click 8']);
+
+    // Search and the reader use the new copy, live and after a reload.
+    for (const reload of [false, true]) {
+        if (reload) { await page.reload(); await expect(page.locator('#q')).toBeEnabled({ timeout: 20_000 }); }
+        await search(page, 'click.group');
+        await expect(results(page)).toHaveCount(1);
+        await results(page).first().click();
+        await expect(page.frameLocator('.reader-frame').locator('.fixture-release')).toHaveText('Release 8.1.8');
+    }
 });
 
 test('a catalog that cannot load shows the error with Retry; installed docs still search', async ({ page }) => {
@@ -241,4 +261,76 @@ test('version chips work from the keyboard and keep focus', async ({ page }) => 
     await page.keyboard.press('Space');
     await expect(c7).toHaveAttribute('aria-pressed', 'false', { timeout: 15_000 });
     await expect(c7).toBeFocused();
+});
+
+test('two installs started together both stay installed after a reload', async ({ page }) => {
+    await bootApp(page);
+    await useCatalog(page, 'catalog.json');
+    await openDialog(page);
+    // Both clicks land before either install finishes.
+    await chip(page, 'click@8').click();
+    await chip(page, 'click@7').click();
+    await expect(chip(page, 'click@8')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    await expect(chip(page, 'click@7')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    await expect(chip(page, 'click@8')).not.toHaveAttribute('aria-busy', 'true');
+    await expect(chip(page, 'click@7')).not.toHaveAttribute('aria-busy', 'true');
+    expect((await manifest(page)).map((m) => m.id).sort()).toEqual(['click@7', 'click@8']);
+
+    await page.reload();
+    await expect(page.locator('#q')).toBeEnabled({ timeout: 20_000 });
+    await expect(page.locator('#docsetList .rail-item .label')).toHaveText(['Click 8', 'Click 7']);
+});
+
+test('a double click on an off chip downloads once', async ({ page }) => {
+    const downloads = [];
+    page.on('request', (req) => { if (req.url().endsWith('.docdb') && req.url().includes('/catalog/docs/')) downloads.push(req.url()); });
+    await bootApp(page);
+    await useCatalog(page, 'catalog.json');
+    await openDialog(page);
+    await chip(page, 'click@8').dblclick();
+    await expect(chip(page, 'click@8')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    await expect(chip(page, 'click@8')).not.toHaveAttribute('aria-busy', 'true');
+    expect(downloads).toHaveLength(1);
+    expect((await manifest(page)).map((m) => m.id)).toEqual(['click@8']);
+});
+
+test('a catalog colour that tries to break out of a style attribute is replaced', async ({ page }) => {
+    await bootApp(page);
+    await useCatalog(page, 'catalog-badcolor.json');
+    await openDialog(page);
+    await chip(page, 'click@8').click();
+    await expect(chip(page, 'click@8')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    await closeDialog(page);
+    await search(page, 'click.command');
+    await results(page).first().click();
+    await expect(page.locator('.reader-head')).toBeVisible();
+    // Reload so the stored manifest colour goes through boot too.
+    await page.reload();
+    await expect(page.locator('#q')).toBeEnabled({ timeout: 20_000 });
+    await search(page, 'click.command');
+    await results(page).first().click();
+    await openDialog(page);
+
+    expect((await manifest(page))[0].color).toBe('#8b909c');
+    expect(await page.locator('[onfocus]').count()).toBe(0);
+    const html = await page.content();
+    expect(html).not.toContain('onfocus');
+    expect(html).not.toContain('__pwned');
+    await page.locator('#docsetList .rail-item').first().focus();
+    expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
+});
+
+test('concurrent manifest writes (installs + a remove) never drop an entry', async ({ page }) => {
+    await bootApp(page);
+    const ids = await page.evaluate(async () => {
+        const opfs = await import('/opfs.mjs');   // the app's own module instance
+        const bytes = new Uint8Array([1, 2, 3]);
+        await opfs.installDocDb({ id: 'gone', name: 'Gone' }, bytes);
+        await Promise.all([
+            ...['a', 'b', 'c', 'd', 'e', 'f'].map((id) => opfs.installDocDb({ id, name: id.toUpperCase() }, bytes)),
+            opfs.removeDocset('gone'),
+        ]);
+        return (await opfs.listDocsets()).map((m) => m.id).sort();
+    });
+    expect(ids).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
 });

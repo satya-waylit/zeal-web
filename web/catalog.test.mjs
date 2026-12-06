@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { loadCatalog, catalogRows, downloadVersion } from './catalog.mjs';
 import { DOCDB_FORMAT } from './docdb.mjs';
+import { safeColor, DEFAULT_COLOR } from './registry.mjs';
 
 let pass = 0;
 async function t(name, fn) {
@@ -94,6 +95,14 @@ await t('downloadVersion: rejects a sha256 mismatch', async () => {
 await t('downloadVersion: rejects a non-OK response', async () => {
     await assert.rejects(downloadVersion({ url: 'https://r2.example/x.docdb', sha256: sha(body) },
         async () => new Response('', { status: 500 })));
+});
+
+await t('safeColor: keeps plain hex, replaces anything that could leave a style attribute', () => {
+    assert.equal(safeColor('#336699'), '#336699');
+    assert.equal(safeColor('#abc'), '#abc');
+    for (const bad of ['red" onfocus="x', 'red', 'url(x)', '#12345g', '', null, undefined, '#336699;color:red']) {
+        assert.equal(safeColor(bad), DEFAULT_COLOR, String(bad));
+    }
 });
 
 console.log(`catalog.test — ${pass} passed${process.exitCode ? ', FAILURES above' : ''}`);
