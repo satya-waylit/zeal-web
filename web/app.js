@@ -821,7 +821,8 @@ const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
 // The loaded catalog (or why it failed), the URL it came from, the rows last
 // rendered, and the version ids mid-download/removal. Reloaded every time the
 // dialog opens, so a newly published build shows as an update without a reload.
-const cat = { data: null, error: null, loading: false, url: '', rows: [], busy: new Set() };
+// `unset` is true when no catalog URL is configured at all (nothing to fetch).
+const cat = { data: null, error: null, unset: false, loading: false, url: '', rows: [], busy: new Set() };
 
 // The effective catalog URL, absolute ('' when none is configured).
 function resolvedCatalogUrl() {
@@ -830,10 +831,18 @@ function resolvedCatalogUrl() {
 }
 
 async function refreshCatalog() {
+    cat.url = resolvedCatalogUrl();
+    cat.unset = !cat.url;
+    if (cat.unset) {
+        // No catalog configured: not an error, and nothing to retry.
+        cat.data = null;
+        cat.error = null;
+        renderCatalog();
+        return;
+    }
     cat.loading = true;
     renderCatalog();
     try {
-        cat.url = resolvedCatalogUrl();
         cat.data = await loadCatalog(cat.url);
         cat.error = null;
     } catch (e) {
@@ -989,7 +998,9 @@ async function renderCatalog() {
     const listed = new Set(cat.rows.flatMap((r) => r.chips.map((c) => c.id)));
 
     let status = '';
-    if (cat.error) {
+    if (cat.unset) {
+        status = `<p class="cat-empty" role="status">No docs catalog is set up yet. You can still add docs from local files.</p>`;
+    } else if (cat.error) {
         status = `<div class="cat-error" role="alert"><span>Can't reach the docs catalog. Installed docs still work.</span>
             <button class="cat-btn" type="button" data-act="retry-catalog">Retry</button></div>`;
     } else if (cat.loading && !cat.data) {

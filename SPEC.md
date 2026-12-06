@@ -286,8 +286,9 @@ the installed copy keeps working until the user updates. Each chip shows its dow
 size, and the app checks `navigator.storage.estimate()` before downloading and warns
 when storage is too low. An "Installed" section lists everything on the device,
 including locally imported docs. A failed download leaves the version disabled with a
-retry. With no catalog (or offline) the dialog says it can't reach the catalog;
-installed docs and local import still work.
+retry. With no catalog URL configured the dialog says no catalog is set up yet (no
+Retry); when the catalog can't load (or offline) it says it can't reach the catalog,
+with Retry. Either way installed docs and local import still work.
 
 Search covers **every enabled version**. Each version is its own rail entry labelled
 "<name> <version>", and results show a `.ver` badge when a doc has several installed.

@@ -186,11 +186,13 @@ test('a catalog that cannot load shows the error with Retry; installed docs stil
     await expect(page.locator('#catalogBody')).not.toContainText(ERROR_COPY);
 });
 
-test('with no catalog URL configured the dialog shows the error and local import', async ({ page }) => {
+test('with no catalog URL configured the dialog says so, without Retry, and offers local import', async ({ page }) => {
     await bootApp(page);
     await openDialog(page);
-    await expect(page.locator('#catalogBody')).toContainText(ERROR_COPY);
-    await expect(page.locator('#catalog [data-act="retry-catalog"]')).toBeVisible();
+    await expect(page.locator('#catalogBody'))
+        .toContainText('No docs catalog is set up yet. You can still add docs from local files.');
+    await expect(page.locator('#catalogBody')).not.toContainText(ERROR_COPY);
+    await expect(page.locator('#catalog [data-act="retry-catalog"]')).toHaveCount(0);
     await expect(page.locator('#catalog [data-act="import-zip"]')).toBeVisible();
 });
 
