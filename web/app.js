@@ -528,12 +528,20 @@ function onFrameMessage(e) {
 
 // Follow an in-page link. With a fragment, the entry that fragment names wins
 // (many entries share one page); if no entry has it, open the page's entry
-// scrolled to the link's fragment.
-function openByPath(docsetId, path, fragment = '') {
+// scrolled to the link's fragment. A page with no index entry at all (common in
+// DevDocs output) still opens, as a synthetic "Page" row, if the file exists.
+async function openByPath(docsetId, path, fragment = '') {
     const row = registry.rowByPath(docsetId, path, fragment);
-    if (!row) return;
     const frag = splitPath(path, fragment).frag;
+    if (!row) {
+        const token = openToken;
+        const page = await pageRow(docsetId, path, frag);
+        // Skip if something else opened while the page was read.
+        if (page && token === openToken) { clearSelection(); openDoc(page); }
+        return;
+    }
     if (frag && splitPath(row.path, row.fragment).frag !== frag) {
+        clearSelection();
         openDoc({ ...row, fragment: frag });
         return;
     }
@@ -542,7 +550,33 @@ function openByPath(docsetId, path, fragment = '') {
     const idx = current.findIndex((r) => r.docset.id === docsetId && r.path === row.path
         && (r.fragment || '') === (row.fragment || ''));
     if (idx >= 0) { selected = idx; applySelection(); }
-    else openDoc(row); // outside the current result set — just open it
+    else { clearSelection(); openDoc(row); } // outside the current result set — just open it
+}
+
+// The reader now shows something that isn't the selected result: drop the
+// selection so the list doesn't claim otherwise (applySelection with -1 opens nothing).
+function clearSelection() {
+    if (selected < 0) return;
+    selected = -1;
+    applySelection(false);
+}
+
+// A row for a docset page that has no index entry, or null when the file isn't
+// in the docset. Named after the page's first heading, else its <title>, else
+// its file name.
+async function pageRow(docsetId, path, frag) {
+    const ds = registry.docsets.find((d) => d.id === docsetId);
+    const file = docRelPath(path);
+    // Only pages: a link to an image or archive isn't something the reader shows.
+    if (!ds || !/\.x?html?$/i.test(file)) return null;
+    let html;
+    try { html = await readAssetText(ds, file); } catch (e) { console.error('[zeal] link target read failed:', e); return null; }
+    if (html == null) return null;
+    // Inert parse (no scripts run, nothing loads) just to read the text.
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const text = (n) => (n?.textContent || '').replace(/\s+/g, ' ').trim();
+    const name = text(doc.querySelector('h1')) || text(doc.querySelector('title')) || file.split('/').pop();
+    return { name, type: 'Page', path: file, fragment: frag || null, docset: ds };
 }
 
 // ------------------------------ Rail ------------------------------
