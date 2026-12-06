@@ -531,7 +531,10 @@ function openByPath(docsetId, path, fragment = '') {
         openDoc({ ...row, fragment: frag });
         return;
     }
-    const idx = current.indexOf(row);
+    // Match by value: in search mode `current` holds fresh row objects from
+    // registry.search(), not the registry's own rows that rowByPath returns.
+    const idx = current.findIndex((r) => r.docset.id === docsetId && r.path === row.path
+        && (r.fragment || '') === (row.fragment || ''));
     if (idx >= 0) { selected = idx; applySelection(); }
     else openDoc(row); // outside the current result set — just open it
 }

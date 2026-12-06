@@ -27,3 +27,21 @@ test('clicking a link to another entry with #frag opens that entry', async ({ pa
     await expect(page.locator('.reader-head .rh-name')).toHaveText('zealFixturePartA', { timeout: 15_000 });
     await expect(page.frameLocator('.reader-frame').locator('#part-a')).toBeVisible();
 });
+
+test('following a link to an entry in the results selects that result', async ({ page }) => {
+    await bootApp(page);
+    await page.setInputFiles('#docsetZip', FIXTURE);
+    await expect(page.locator('#toast')).toContainText(/Imported Fixture Docs/, { timeout: 20_000 });
+
+    // A query whose results hold both the page we start on and the link target.
+    await search(page, 'zealFixture');
+    const rows = results(page);
+    await expect(rows.filter({ hasText: 'zealFixturePartA' })).toHaveCount(1);
+    await rows.filter({ has: page.locator('.name', { hasText: /^zealFixtureWidget$/ }) }).click();
+    await expect(page.locator('.reader-head .rh-name')).toHaveText('zealFixtureWidget');
+
+    await page.frameLocator('.reader-frame').locator('#to-part-a').click();
+    await expect(page.locator('.reader-head .rh-name')).toHaveText('zealFixturePartA', { timeout: 15_000 });
+    // The result list follows the reader: the target row is now the selected one.
+    await expect(page.locator('#results .result[aria-selected="true"] .name')).toHaveText('zealFixturePartA');
+});
