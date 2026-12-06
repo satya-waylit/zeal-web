@@ -1,6 +1,5 @@
-# The generated import + feed fixtures (rebuilt by `pnpm test:fixtures` / pretest:e2e).
+# The generated import fixture (rebuilt by `pnpm test:fixtures` / pretest:e2e).
 fixtures/Fixture.docset.zip
-fixtures/Feed.docset.tgz
 # The Bash/Lua/Redis docdb fixtures (rebuilt by `node make-bundles.mjs` / pretest:e2e).
 fixtures/docdb/
 # A real third-party docset for the real-docset spec — large (~9 MB), not

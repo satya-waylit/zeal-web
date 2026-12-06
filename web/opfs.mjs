@@ -78,7 +78,7 @@ export async function writeFile(path, data) {
 
 // The manifest entry for an installed docdb docset. Only display identity and
 // provenance are kept; bundle paths (index, documents, path) don't apply.
-const MANIFEST_KEYS = ['id', 'name', 'color', 'icon', 'title', 'version', 'feed_url'];
+const MANIFEST_KEYS = ['id', 'name', 'color', 'icon', 'title', 'version'];
 function manifestEntry(meta) {
     const out = {};
     for (const k of MANIFEST_KEYS) if (meta[k] != null) out[k] = meta[k];

@@ -17,7 +17,6 @@ import {
     supportsDirectoryPicker, collectFromPicker, collectFromInput, collectFromZip,
     collectFromFiles,
 } from './import.mjs';
-import { downloadDocsetFiles } from './feeds.mjs';
 import {
     supportsWebAssembly, classifyBootError, degradedNotice, loadErrorNotice, importErrorMessage,
     isQuotaError,
@@ -770,131 +769,14 @@ function wireImport() {
     }
 }
 
-// ------------------------------ Catalog + lifecycle (M5 §9.2) ------------------------------
-// The acquisition gap the spike left open: download docsets from a feed (no local
-// file needed) and manage installed ones (update / remove). The feed → archive →
-// extract logic is feeds.mjs; the extracted files go through the SAME import
-// pipeline (collectFromFiles → importCollected) as FS-import, so a downloaded
-// docset and a folder-imported one are byte-identical on disk. CORS blocks feed
-// hosts in the PWA, so downloads route through a user-configured proxy (Electron
-// needs none); the proxy lives in localStorage and is editable in this dialog.
-
-const PROXY_KEY = 'zeal-cors-proxy';
-const getProxy = () => localStorage.getItem(PROXY_KEY) || '';
-const setProxy = (v) => v ? localStorage.setItem(PROXY_KEY, v) : localStorage.removeItem(PROXY_KEY);
-
-// The Electron bridge, when present (preload.js exposes window.zealNative). In the
-// plain PWA this is undefined and the CORS-proxy path below is used instead.
-const nativeBridge = () =>
-    (typeof window !== 'undefined' && window.zealNative && window.zealNative.isElectron)
-        ? window.zealNative : null;
-
-// Adapt zealNative.fetchUrl (a CORS-free byte pipe through the main process) into
-// the minimal Response-like that feeds.mjs's fetchImpl needs: ok/status, a
-// headers.get for content-type/length, and text()/arrayBuffer(). No streaming
-// body, so feeds.mjs takes its arrayBuffer fallback (one progress tick, fine for
-// a desktop fetch). This is the ONE seam that differs from the PWA — everything
-// downstream (extract → collectFromFiles → OPFS) is shared. (ROADMAP M7 wiring.)
-function nativeFetchImpl(native) {
-    return async (url) => {
-        const r = await native.fetchUrl(url);
-        const bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes || []);
-        return {
-            ok: r.ok,
-            status: r.status,
-            headers: {
-                get: (h) => {
-                    const k = String(h).toLowerCase();
-                    if (k === 'content-type') return r.contentType || '';
-                    if (k === 'content-length') return r.contentLength != null ? String(r.contentLength) : null;
-                    return null;
-                },
-            },
-            body: null,
-            async text() { return new TextDecoder().decode(bytes); },
-            async arrayBuffer() {
-                return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-            },
-        };
-    };
-}
-
-let _catalog = null;                 // cached catalog.json ({ docsets:[...] })
-async function loadCatalog() {
-    if (_catalog) return _catalog;
-    try { _catalog = (await (await fetch('./catalog.json')).json()).docsets || []; }
-    catch { _catalog = []; }
-    return _catalog;
-}
-
-// Find an installed docset that came from this feed URL (so the catalog can show
-// "Installed / Update" instead of "Install"). Installs stamp meta.feed_url.
-const installedByFeed = (feed) => registry.docsets.find((d) => d.meta.feed_url === feed);
-
-let acquiring = false;               // guards the catalog against concurrent ops
-
-// Download + install a docset from a feed. `replaceId` (update path) keeps the
-// existing id so the install replaces in place rather than creating a -2 copy.
-async function acquireFromFeed(feedRef, { displayName = 'docset', replaceId = null } = {}) {
-    if (acquiring) return;
-    if (!opfsBackend) { toast('Installing needs the OPFS/Service-Worker backend (unavailable here).', 'err'); return; }
-    acquiring = true;
-    renderCatalog();                 // reflect the busy state (buttons disable)
-    // In Electron, fetch through the native bridge (no CORS, no proxy); in the
-    // PWA, use the browser fetch + any configured CORS proxy. Only the fetch
-    // differs — the extract + OPFS install pipeline below is identical.
-    const native = nativeBridge();
-    const proxy = native ? '' : getProxy();
-    const fetchImpl = native ? nativeFetchImpl(native) : fetch;
-    try {
-        const onProgress = (p) => {
-            if (p.phase === 'feed') toast(`Fetching ${displayName} feed…`, 'info', true);
-            else if (p.phase === 'download') {
-                const mb = (n) => (n / 1048576).toFixed(1);
-                toast(p.total ? `Downloading ${displayName} — ${mb(p.received)} / ${mb(p.total)} MB`
-                              : `Downloading ${displayName} — ${mb(p.received)} MB`, 'info', true);
-            } else if (p.phase === 'extract') toast(`Extracting ${displayName}…`, 'info', true);
-        };
-        const { files, feedMeta } = await downloadDocsetFiles(feedRef, { proxy, onProgress, fetchImpl });
-
-        // The id set for collision resolution. For an update, exclude the id being
-        // replaced so the same id is reused (pinned below).
-        const ids = new Set(registry.docsets.map((d) => d.id));
-        if (replaceId) ids.delete(replaceId);
-
-        // Reuse the FS-import collector, then the same docdb install.
-        const collected = await collectFromFiles(files, {
-            existingIds: ids,
-            onProgress: ({ done, total }) => toast(`Reading ${done}/${total} files…`, 'info', true),
-        });
-        if (replaceId) collected.meta.id = replaceId;
-
-        // Stamp feed provenance so the docset can be updated later.
-        collected.meta.feed_url = feedMeta.feed_url || feedRef;
-        if (feedMeta.version) collected.meta.version = feedMeta.version;
-        if (feedMeta.title) collected.meta.title = feedMeta.title;
-
-        await importCollected(collected);          // writes OPFS + adds to registry live
-    } catch (e) {
-        console.error('[zeal] feed install failed:', e);
-        if (isQuotaError(e)) {
-            toast(`${displayName}: ${importErrorMessage(e)}`, 'err');
-        } else {
-            const hint = !native && !proxy && /Failed to fetch|HTTP 0|NetworkError|CORS/i.test(e.message || '')
-                ? ' — feed hosts block cross-origin requests; set a CORS proxy in Settings.' : '';
-            toast(`${displayName}: ${e.message || 'install failed'}${hint}`, 'err');
-        }
-    } finally {
-        acquiring = false;
-        renderCatalog();
-    }
-}
+// ------------------------------ Manage dialog + lifecycle (M5 §9.2) ------------------------------
+// Installed docsets (remove), local import (folder / .zip), and storage usage.
+// #catalog-list is the empty slot the docdb catalog loader fills.
 
 // Remove an installed docset (two-click confirm on the button itself — no native
 // dialog). Deletes its OPFS directory + manifest entry, drops it from the live
 // registry (closing its docdb), and re-syncs the UI.
 async function removeDocsetUI(id, name) {
-    if (acquiring) return;
     await opfs.removeDocset(id);
     registry.removeDocset(id);
     if (activeDocset === id) activeDocset = null;
@@ -910,46 +792,26 @@ function fmtBytes(n) {
     return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
 }
 
-// Render the manage/catalog dialog body: installed docsets (update/remove), the
-// browsable catalog (install), an add-by-URL field, storage usage, proxy setting.
+// Render the manage dialog body: installed docsets (remove), an empty catalog
+// slot, local import, and storage usage.
 async function renderCatalog() {
     if (!el.catalogBody) return;
-    const cat = await loadCatalog();
-    const busy = acquiring ? ' disabled' : '';
 
     const installed = registry.docsets.map((d) => {
         const ver = d.meta.version ? ` <span class="cat-ver">${esc(d.meta.version)}</span>` : '';
-        const upd = d.meta.feed_url
-            ? `<button class="cat-btn" data-act="update" data-feed="${esc(d.meta.feed_url)}" data-id="${esc(d.id)}" data-name="${esc(d.name)}"${busy}>Update</button>`
-            : '';
         return `<li class="cat-row" style="--brand:${d.color}">
             <span class="cat-dot"></span>
             <span class="cat-meta"><span class="cat-name">${esc(d.name)}${ver}</span>
                 <span class="cat-sub">${d.rows.length.toLocaleString()} symbols</span></span>
-            ${upd}
-            <button class="cat-btn danger" data-act="remove" data-id="${esc(d.id)}" data-name="${esc(d.name)}"${busy}>Remove</button>
+            <button class="cat-btn danger" data-act="remove" data-id="${esc(d.id)}" data-name="${esc(d.name)}">Remove</button>
         </li>`;
     }).join('') || `<li class="cat-empty">No docsets installed yet.</li>`;
-
-    const available = cat.map((c) => {
-        const here = installedByFeed(c.feed);
-        const btn = here
-            ? `<span class="cat-installed">✓ Installed</span>`
-            : `<button class="cat-btn primary" data-act="install" data-feed="${esc(c.feed)}" data-name="${esc(c.title || c.name)}"${busy}>Install</button>`;
-        return `<li class="cat-row" style="--brand:${c.color || 'var(--accent)'}">
-            <span class="cat-dot"></span>
-            <span class="cat-meta"><span class="cat-name">${esc(c.title || c.name)}</span>
-                <span class="cat-sub">${esc(c.description || '')}</span></span>
-            ${btn}
-        </li>`;
-    }).join('');
 
     const est = await opfs.estimate();
     const usage = est && est.usage != null
         ? `<div class="cat-storage">Storage used: ${fmtBytes(est.usage)}${est.quota ? ` of ${fmtBytes(est.quota)}` : ''}</div>`
         : '';
 
-    const proxy = getProxy();
     el.catalogBody.innerHTML = `
         <section class="cat-section">
             <h3>Installed <span class="cat-count">${registry.docsets.length}</span></h3>
@@ -957,21 +819,17 @@ async function renderCatalog() {
         </section>
         <section class="cat-section">
             <h3>Browse catalog</h3>
-            <ul class="cat-list">${available}</ul>
-            <div class="cat-url">
-                <input id="catUrl" type="url" placeholder="…or paste a docset feed URL (.xml / .json)" spellcheck="false">
-                <button class="cat-btn" data-act="add-url"${busy}>Add</button>
-            </div>
+            <ul class="cat-list" id="catalog-list"></ul>
         </section>
         <section class="cat-section">
             <h3>Add from local files</h3>
             <p class="cat-import-hint">Drop a zipped .docset onto the sidebar, or pick a file below.</p>
             <div class="cat-import">
-                <button class="cat-import-btn" data-act="import-folder"${busy}>
+                <button class="cat-import-btn" data-act="import-folder">
                     <span class="cat-import-icon">📁</span>
                     <span class="cat-import-label">Add folder…<span class="cat-import-sub">Pick an unpacked .docset directory</span></span>
                 </button>
-                <button class="cat-import-btn" data-act="import-zip"${busy}>
+                <button class="cat-import-btn" data-act="import-zip">
                     <span class="cat-import-icon">📦</span>
                     <span class="cat-import-label">Add .zip file…<span class="cat-import-sub">Pick a zipped .docset archive</span></span>
                 </button>
@@ -979,17 +837,6 @@ async function renderCatalog() {
         </section>
         <footer class="cat-foot">
             ${usage}
-            ${nativeBridge()
-                ? `<p class="cat-note">Running in the desktop app — feeds download directly, no proxy needed.</p>`
-                : `<details class="cat-proxy"${proxy ? ' open' : ''}>
-                <summary>Download settings (CORS proxy)</summary>
-                <p>Docset feeds aren't served with cross-origin headers, so the web app
-                   needs a CORS proxy to download them. (The Electron app needs none.)
-                   Use a proxy you trust; <code>{url}</code> is replaced with the target.</p>
-                <div class="cat-url">
-                    <input id="catProxy" type="url" placeholder="https://your-proxy/?url={url}" value="${esc(proxy)}" spellcheck="false">
-                </div>
-            </details>`}
         </footer>`;
 }
 
@@ -998,18 +845,12 @@ async function renderCatalog() {
 let lastFocused = null;
 
 // Currently-visible, tab-reachable controls inside a container, in DOM order.
-// offsetParent === null filters out anything display:none (e.g. the proxy input
-// inside a collapsed <details>), so the trap only cycles what's actually shown.
+// offsetParent === null filters out anything display:none, so the trap only
+// cycles what's actually shown.
 function focusables(container) {
     if (!container) return [];
-    // `summary` is focusable too (the proxy <details> toggle) — omitting it would
-    // leave an unguarded tab exit just past the computed "last" element.
-    const sel = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+    const sel = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
     return [...container.querySelectorAll(sel)].filter((n) => {
-        // Content inside a collapsed <details> isn't actually tabbable (the browser
-        // skips it) even though it can report a non-null offsetParent — only the
-        // <summary> is. Counting it would make a phantom "last" the trap never reaches.
-        if (n.tagName !== 'SUMMARY' && n.closest('details:not([open])')) return false;
         return n.offsetParent !== null;
     });
 }
@@ -1044,27 +885,18 @@ function wireCatalog() {
         const btn = e.target.closest('[data-act]');
         if (!btn) return;
         const act = btn.dataset.act;
-        if (act === 'install') acquireFromFeed(btn.dataset.feed, { displayName: btn.dataset.name });
-        else if (act === 'update') acquireFromFeed(btn.dataset.feed, { displayName: btn.dataset.name, replaceId: btn.dataset.id });
-        else if (act === 'remove') {
+        if (act === 'remove') {
             // Two-click confirm, inline on the button (no native dialog).
             if (btn.dataset.confirm) { removeDocsetUI(btn.dataset.id, btn.dataset.name); }
             else {
                 btn.dataset.confirm = '1'; btn.textContent = 'Confirm';
                 setTimeout(() => { if (btn.isConnected) { delete btn.dataset.confirm; btn.textContent = 'Remove'; } }, 2500);
             }
-        } else if (act === 'add-url') {
-            const url = el.catalog.querySelector('#catUrl')?.value.trim();
-            if (url) acquireFromFeed(url, { displayName: 'docset' });
         } else if (act === 'import-folder') {
             closeCatalog(); pickFolder();
         } else if (act === 'import-zip') {
             closeCatalog(); pickZipFile();
         }
-    });
-    // Persist the proxy as it's edited.
-    el.catalog.addEventListener('input', (e) => {
-        if (e.target.id === 'catProxy') setProxy(e.target.value.trim());
     });
     // Escape closes the dialog.
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.catalog.hidden) closeCatalog(); });

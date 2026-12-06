@@ -36,7 +36,7 @@ writes the fixture docdbs straight into OPFS and reloads.
 | `../../playwright.config.mjs` | Config: boots `server.mjs`, points Playwright at the local Chromium. |
 | `server.mjs` | Zero-dep static server (the test-time stand-in for the Caddyfile — sets the `.wasm` mime + `no-cache`). |
 | `helpers.mjs` | `bootApp` / `installFixtures` / `search` / `results` shared across specs. |
-| `fixtures/make-fixture-docset.mjs` | Builds `Fixture.docset.zip` (import specs) and `Feed.docset.tgz` (catalog spec). |
+| `fixtures/make-fixture-docset.mjs` | Builds `Fixture.docset.zip` (import specs). |
 | `boot.spec.mjs` | Empty first boot ("No docs yet"), SW registration, registry build over installed docdbs, reload. |
 | `legacy.spec.mjs` | Old-layout installs are cleared at boot with a one-time notice. |
 | `search.spec.mjs` | `zealScore` over `sqlite-wasm`, ranking, fuzzy highlight, empty state. |
@@ -50,7 +50,6 @@ writes the fixture docdbs straight into OPFS and reloads.
 | `real-docset.spec.mjs` | A **real** third-party docset (Django): WAL `.dsidx`, pre-existing ZDash view, read-time asset inlining, injected bridge, cross-link nav. Skips if the fixture is absent. |
 | `failure-ux.spec.mjs` | Graceful degradation: with the Service Worker removed, the limited-mode banner shows, the app boots empty, imports are refused clearly, and the banner dismisses. |
 | `a11y.spec.mjs` | Accessibility semantics: search combobox + result listbox (`aria-activedescendant`), rail facets as keyboard toggle buttons, labelled landmarks, catalog dialog focus trap + return-focus. (Static contrast audit is `web/a11y-contrast.test.mjs`, run under `node`.) |
-| `electron-smoke.spec.mjs` | **Opt-in.** Launches the real Electron shell (`_electron`) and asserts it boots the web core under `app://` (SW + OPFS live) and installs a feed with no CORS proxy via the native bridge (loopback server). Skips unless `ELECTRON_SMOKE=1` and the Electron binary is present; needs a display (`xvfb-run`). See [`electron/README.md`](../../electron/README.md). |
 
 ## The real-docset fixture
 

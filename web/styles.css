@@ -1015,17 +1015,6 @@ body {
 .cat-btn:disabled { opacity: 0.45; pointer-events: none; }
 .cat-installed { flex: none; font-size: 12px; color: var(--t-property); }
 
-.cat-url { display: flex; gap: 8px; margin-top: 10px; }
-.cat-url input {
-    flex: 1;
-    font: inherit;
-    font-size: 12.5px;
-    padding: 7px 10px;
-    border-radius: 7px;
-    border: 1px solid var(--line-strong);
-    background: var(--panel-sunken);
-    color: var(--ink);
-}
 .cat-import-hint { margin: 0 0 10px; font-size: 11.5px; color: var(--ink-3); }
 .cat-import { display: flex; gap: 8px; }
 .cat-import-btn {
@@ -1056,7 +1045,4 @@ body {
 .cat-import-sub { font-size: 11px; font-weight: 400; color: var(--ink-3); }
 .cat-foot { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
 .cat-storage { font-size: 11.5px; color: var(--ink-2); margin-bottom: 8px; }
-.cat-proxy summary { font-size: 12px; color: var(--ink-2); cursor: pointer; }
-.cat-proxy p { font-size: 11.5px; color: var(--ink-3); line-height: 1.5; margin: 8px 0; }
-.cat-proxy code { font-family: var(--font-mono); font-size: 11px; }
 body.modal-open { overflow: hidden; }

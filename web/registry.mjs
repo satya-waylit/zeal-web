@@ -99,7 +99,7 @@ export class Registry {
         this.docsets = docsets;            // Docset[]
         this._resolveUrl = resolveUrl;     // (docsetId, relPath) -> URL  [seam]
         // The sqlite-wasm module + zealScore fn, retained so docsets can be opened
-        // at RUNTIME (import / feed install) the same way createRegistry does.
+        // at RUNTIME (import) the same way createRegistry does.
         this._sqlite3 = ctx.sqlite3 || null;
         this._scoreFunction = ctx.scoreFunction || null;
         // "<docsetId>\0<file>" and "<docsetId>\0<file>#<frag>" -> row, for
@@ -132,7 +132,7 @@ export class Registry {
     // Is a docset with this id already loaded?
     hasDocset(id) { return this.docsets.some((d) => d.id === id); }
 
-    // ── Runtime add (import / feed install) ───────────────────────────────────
+    // ── Runtime add (import) ───────────────────────────────────
     // Open a just-installed docset's docdb (through the same resolveUrl seam +
     // openDocset used at boot), merge it into the live set, and keep the display
     // order stable (by name). The caller has already written the docdb + manifest

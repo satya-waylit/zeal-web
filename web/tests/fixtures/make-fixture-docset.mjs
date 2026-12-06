@@ -11,7 +11,6 @@
 //   node web/tests/fixtures/make-fixture-docset.mjs
 
 import { DatabaseSync } from 'node:sqlite';
-import { gzipSync } from 'node:zlib';
 import { writeFileSync, readFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -188,36 +187,6 @@ function zip(files) {
     return Buffer.concat([...locals, cdBuf, eocd]);
 }
 
-// ── 3a. A minimal ustar TAR writer (for the feed-download .tgz fixture) ─────────
-// The catalog/feed path (feeds.mjs) downloads a gzipped tar, so the catalog spec
-// needs a real .tgz to serve via page.route. ustar header + checksum, one file
-// per 512-aligned data block, terminated by two zero blocks.
-function tarHeader(name, size, type = '0') {
-    const h = Buffer.alloc(512);
-    const put = (s, off, len) => h.write(s, off, len, 'utf8');
-    put(name, 0, 100);
-    put('0000644\0', 100, 8); put('0000000\0', 108, 8); put('0000000\0', 116, 8);
-    put(size.toString(8).padStart(11, '0') + '\0', 124, 12);
-    put('00000000000\0', 136, 12);
-    h.write('        ', 148, 8, 'utf8');           // checksum field = spaces while summing
-    h.write(type, 156, 1, 'utf8');
-    put('ustar\0', 257, 6); put('00', 263, 2);
-    let sum = 0; for (let i = 0; i < 512; i++) sum += h[i];
-    h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'utf8');
-    return h;
-}
-function tar(files) {
-    const blocks = [];
-    for (const { name, data } of files) {
-        blocks.push(tarHeader(name, data.length));
-        const padded = Buffer.alloc(Math.ceil(data.length / 512) * 512);
-        Buffer.from(data).copy(padded);
-        blocks.push(padded);
-    }
-    blocks.push(Buffer.alloc(1024));               // two zero blocks = end of archive
-    return Buffer.concat(blocks);
-}
-
 // ── 3. Assemble + write ────────────────────────────────────────────────────────
 const enc = new TextEncoder();
 const dsidx = buildDsidx('zealFixtureWidget', FIXTURE_EXTRA_ROWS);
@@ -233,22 +202,3 @@ rmSync(OUT, { force: true });
 writeFileSync(OUT, zip(files));
 console.log(`Wrote ${OUT} (${files.length} entries, dsidx ${dsidx.length} bytes)`);
 
-// The feed/catalog fixture: a .tgz with its own identity + symbol (zealFeedWidget)
-// so the catalog spec can prove a *downloaded* docset installs and is searchable.
-const FEED_OUT = join(here, 'Feed.docset.tgz');
-const FEED_BUNDLE = 'Feed.docset';
-const FEED_PLIST = INFO_PLIST
-    .replace('zeal-fixture', 'zeal-feed')
-    .replace('Fixture Docs', 'Feed Docs')
-    .replace('DocSetPlatformFamily</key><string>fixture', 'DocSetPlatformFamily</key><string>feed');
-const feedDsidx = buildDsidx('zealFeedWidget');
-const feedFiles = [
-    { name: `${FEED_BUNDLE}/Contents/Info.plist`, data: enc.encode(FEED_PLIST) },
-    { name: `${FEED_BUNDLE}/Contents/Resources/docSet.dsidx`, data: feedDsidx },
-    { name: `${FEED_BUNDLE}/Contents/Resources/Documents/_doc.css`, data: enc.encode(DOC_CSS) },
-    { name: `${FEED_BUNDLE}/Contents/Resources/Documents/fixture.html`,
-      data: enc.encode(FIXTURE_HTML.replace(/zealFixtureWidget/g, 'zealFeedWidget')) },
-];
-rmSync(FEED_OUT, { force: true });
-writeFileSync(FEED_OUT, gzipSync(tar(feedFiles)));
-console.log(`Wrote ${FEED_OUT} (${feedFiles.length} entries, dsidx ${feedDsidx.length} bytes)`);

@@ -22,7 +22,7 @@
 // same-origin does NOT weaken that — sandboxing is enforced by the iframe attr,
 // independent of where the bytes come from.
 
-const CACHE_VERSION = 'zeal-shell-v12';   // docdb storage: + docdb.mjs / docset-convert.mjs, − docpack / tarix
+const CACHE_VERSION = 'zeal-shell-v13';   // docdb storage: + docdb.mjs / docset-convert.mjs, − docpack / tarix
 const DOCSET_PREFIX = '/zeal-docset/';
 
 // Local development host? On localhost we serve the shell NETWORK-FIRST so an
@@ -51,8 +51,6 @@ const SHELL = [
     './import.mjs',
     './docdb.mjs',
     './docset-convert.mjs',
-    './feeds.mjs',
-    './catalog.json',
     './styles.css',
     './manifest.webmanifest',
     './vendor/sqlite3.mjs',

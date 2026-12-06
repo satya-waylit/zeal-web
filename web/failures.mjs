@@ -8,7 +8,7 @@
 // of a `console.error` the user never sees.
 //
 // Everything here is PURE (no DOM, no globals beyond feature probes), so it is
-// unit-tested under node (failures.test.mjs) the way fuzzy/docdb/feeds are.
+// unit-tested under node (failures.test.mjs) the way fuzzy/docdb are.
 // app.js owns the rendering (showFatal / addBanner / toast); this owns the words.
 
 // ── Capability probes ─────────────────────────────────────────────────────────
@@ -43,7 +43,7 @@ export function isCorruptIndexError(e) {
         .test(e.message || '');
 }
 
-// Map an import / feed-install failure to one short, actionable sentence. These
+// Map an import failure to one short, actionable sentence. These
 // surface as an error toast; keep them to a single line a user can act on.
 export function importErrorMessage(e) {
     if (isQuotaError(e)) {
@@ -54,7 +54,7 @@ export function importErrorMessage(e) {
         return msg || 'That doesn’t look like a .docset bundle.';
     }
     if (/network|fetch|Failed to fetch|load failed|CORS/i.test(msg)) {
-        return `${msg} — check the feed URL / download settings.`;
+        return `${msg} — check your connection and try again.`;
     }
     return msg || 'Import failed.';
 }

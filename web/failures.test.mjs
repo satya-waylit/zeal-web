@@ -40,7 +40,7 @@ ok(isCorruptIndexError(quota) === false, 'corrupt: a quota error is not a corrup
 has(importErrorMessage(quota), 'Out of storage', 'import: quota → out of storage');
 has(importErrorMessage(quota), 'Manage', 'import: quota points at Manage');
 has(importErrorMessage(new Error('not a .docset bundle')), 'docset', 'import: not-a-docset passthrough');
-has(importErrorMessage(new Error('Failed to fetch')), 'feed URL', 'import: network → feed hint');
+has(importErrorMessage(new Error('Failed to fetch')), 'check your connection', 'import: network → connection hint');
 ok(importErrorMessage(new Error('boom')) === 'boom', 'import: generic message passthrough');
 ok(importErrorMessage({}) === 'Import failed.', 'import: empty error → default');
 
