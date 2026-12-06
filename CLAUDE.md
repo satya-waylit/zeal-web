@@ -39,6 +39,7 @@ node fuzzy.test.mjs                       # 72/72 zealScore parity vs the fzy re
 node web/docdb.test.mjs                   # docdb single-file format
 node web/catalog.test.mjs                 # catalog load, rows, chip states, download verify
 node web/docset-convert.test.mjs          # Dash/ZDash .docset -> docdb conversion
+node web/import.test.mjs                  # local-import helpers (colorForId)
 node pipeline/test/devdocs-to-docdb.test.mjs  # DevDocs output -> docdb
 node pipeline/test/versions.test.mjs      # series rules + keep/prune
 node pipeline/test/catalog.test.mjs       # catalog model (pipeline side)

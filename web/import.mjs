@@ -141,13 +141,24 @@ function slugify(s) {
 
 // Deterministic brand hue from the id: real third-party docsets ship no brand
 // color, but the rail dot + selected-row edge need one. Hash the id to a hue and
-// emit a pleasant HSL so each docset still has a stable, distinct identity color.
+// emit a pleasant colour (HSL 62% / 46%) as #rrggbb, so each docset still has a
+// stable, distinct identity colour that registry.safeColor accepts (hex only).
 // (If the bundle's own meta.json already carries a color, the caller keeps it.)
 export function colorForId(id) {
     let h = 0;
     for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-    const hue = h % 360;
-    return `hsl(${hue}, 62%, 46%)`;
+    return hslToHex(h % 360, 0.62, 0.46);
+}
+
+// HSL (hue in degrees, s and l in 0..1) to #rrggbb.
+function hslToHex(hue, s, l) {
+    const a = s * Math.min(l, 1 - l);
+    const ch = (n) => {
+        const k = (n + hue / 30) % 12;
+        const v = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+        return Math.round(v * 255).toString(16).padStart(2, '0');
+    };
+    return `#${ch(0)}${ch(8)}${ch(4)}`;
 }
 
 // Ensure a unique id given a set of ids already in use. If `id` collides, suffix
