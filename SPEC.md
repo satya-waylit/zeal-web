@@ -319,7 +319,10 @@ bucket for raw archives. **Version rules** (`versions.mjs`): a version is the
 project's own `major` or `minor` series (or `none` for a single rolling doc); bug-fix
 releases fold in and republish in place; the catalog keeps the newest 3 plus any
 version still supported per endoflife.date. A scraper that fails is skipped and
-reported; it never fails the whole run. Each page keeps DevDocs' own attribution
+reported; it never fails the whole run. `catalog.json` is re-uploaded after each doc
+that changes it, right after that doc's file, so a timed-out run keeps the docs it
+already built. A recipe may set a `prepare` command, run in the DevDocs checkout
+before generating, for scrapers that read local sources. Each page keeps DevDocs' own attribution
 block, so upstream credit and license travel inside each file. See
 [`pipeline/README.md`](./pipeline/README.md).
 
