@@ -21,19 +21,25 @@ Drop `--dry-run` to upload to R2.
 
 ## R2 environment
 
-`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`
-(in CI these are repository secrets used by `.github/workflows/docsets.yml`).
+`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (public bucket),
+and optionally `R2_ARCHIVE_BUCKET` (a separate private bucket). In CI these are repository
+secrets used by `.github/workflows/docsets.yml`. When `R2_ARCHIVE_BUCKET` is unset, archiving
+is skipped with a log line.
 
 ## Bucket layout
 
+Public bucket (`R2_BUCKET`), fronted by the r2.dev URL or a custom domain:
+
 - `catalog.json` - uploaded last; `Cache-Control: no-cache`.
-- `docs/<doc>/<version>/<doc>@<version>-<release>.docdb` - immutable; a republish gets a new file name.
+- `docs/<doc>/<version>/<doc>@<version>-<release>-f<docdbFormat>.docdb` - immutable; a new
+  release or docdb format gets a new file name.
+
+Private bucket (`R2_ARCHIVE_BUCKET`), never exposed publicly:
+
 - `archive/<doc>/<version>/<release>.tar.gz` - raw DevDocs output.
 
 Pruned versions are removed from the catalog only; their files stay in the bucket.
-
-`archive/` must stay private. Serve only `catalog.json` and `docs/` publicly, through
-the bucket's r2.dev URL or a custom domain.
+In `--dry-run`, archives are written under `out/_private/`.
 
 ## Overlay scrapers
 

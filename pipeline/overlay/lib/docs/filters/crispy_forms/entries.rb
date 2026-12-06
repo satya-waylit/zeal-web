@@ -12,6 +12,10 @@ module Docs
         node ? node.content.delete("¶").strip : slug.split('/').last.tr('_', ' ')
       end
 
+      def include_default_entry?
+        false # skip the root page
+      end
+
       def get_type
         return 'Guide' if slug == 'index'
         section = slug.split('/').first

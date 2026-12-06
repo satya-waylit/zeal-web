@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT
 //
 // Cloudflare R2 object store (S3-compatible) for the docset pipeline.
-// Credentials come from env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET.
+// Credentials come from env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and the
+// bucket named by `bucketVar` (R2_BUCKET public, R2_ARCHIVE_BUCKET private archives).
 
-export async function createR2Store(env = process.env) {
-  for (const k of ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET']) {
+export async function createR2Store(env = process.env, bucketVar = 'R2_BUCKET') {
+  for (const k of ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', bucketVar]) {
     if (!env[k]) throw new Error(`missing env ${k}`);
   }
   // Lazy import so unit tests and --dry-run don't need the SDK installed.
@@ -15,7 +16,7 @@ export async function createR2Store(env = process.env) {
     endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY },
   });
-  const Bucket = env.R2_BUCKET;
+  const Bucket = env[bucketVar];
   return {
     async getJson(key) {
       try {

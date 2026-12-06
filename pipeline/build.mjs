@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { devdocsToDocDb } from './devdocs-to-docdb.mjs';
@@ -46,6 +46,11 @@ export async function defaultRunScraper(recipe, checkout) {
   return findOutputDir(checkout, recipe.devdocs);
 }
 
+/** Remove scraper temp copies we created (zeal-fake-*) once converted. */
+async function cleanupTemp(dir) {
+  if (dirname(resolve(dir)) === resolve(tmpdir()) && basename(dir).startsWith('zeal-fake-')) await rm(dir, { recursive: true, force: true });
+}
+
 async function fsStore(outDir) {
   return {
     async getJson(key) {
@@ -80,13 +85,20 @@ async function archiveDir(dir) {
 
 async function buildOne(recipe, o, state) {
   const dir = await o.runScraper(recipe, o.devdocs);
+  try { return await buildFrom(dir, recipe, o, state); } finally { await o.cleanup(dir); }
+}
+
+async function buildFrom(dir, recipe, o, state) {
   const metaPath = join(dir, 'meta.json');
   const dm = JSON.parse(await readFile(metaPath, 'utf8'));
   const commit = gitCommit(o.devdocs);
   let release = dm.release;
   if (!release) {
-    // Unversioned DevDocs doc: fall back to commit/date so planAction can still see change.
-    release = commit || o.now.toISOString().slice(0, 10);
+    if (recipe.series !== 'none') throw new Error(`DevDocs meta for "${recipe.devdocs}" has no release; cannot derive a ${recipe.series} version`);
+    // Unversioned doc: a short content hash, so unchanged content is skipped.
+    const h = createHash('sha256');
+    for (const f of ['db.json', 'index.json']) h.update(await readFile(join(dir, f)));
+    release = h.digest('hex').slice(0, 12);
     await writeFile(metaPath, JSON.stringify({ ...dm, release }));
   }
   const version = seriesOf(release, recipe.series);
@@ -94,19 +106,21 @@ async function buildOne(recipe, o, state) {
 
   const row = state.catalog.docs.find((d) => d.doc === recipe.doc);
   const published = row?.versions.find((v) => v.version === version);
-  const action = planAction(published, { version, release, docdbFormat: DOCDB_FORMAT });
+  const action = planAction(published, { version, release, docdbFormat: o.docdbFormat });
 
   if (action !== 'skip') {
     const { bytes } = await devdocsToDocDb(state.sqlite3, dir, {
       doc: recipe.doc, version, color: recipe.color, icon: recipe.icon, devdocsCommit: commit,
     });
-    const url = `docs/${recipe.doc}/${version}/${id}-${release}.docdb`;
+    const url = `docs/${recipe.doc}/${version}/${id}-${release}-f${o.docdbFormat}.docdb`;
     await o.store.put(url, bytes, 'application/octet-stream', IMMUTABLE);
-    await o.store.put(`archive/${recipe.doc}/${version}/${release}.tar.gz`, await archiveDir(dir), 'application/gzip', 'private, no-store');
+    if (o.archiveStore) {
+      await o.archiveStore.put(`archive/${recipe.doc}/${version}/${release}.tar.gz`, await archiveDir(dir), 'application/gzip', 'private, no-store');
+    } else o.log(`  ${recipe.doc}: R2_ARCHIVE_BUCKET not set; skipping archive`);
     upsertVersion(state.catalog, recipe, {
       id, version, release, url, size: bytes.byteLength,
       sha256: createHash('sha256').update(bytes).digest('hex'),
-      published: o.now.toISOString(), docdbFormat: DOCDB_FORMAT,
+      published: o.now.toISOString(), docdbFormat: o.docdbFormat,
     });
     state.changed = true;
   }
@@ -128,14 +142,22 @@ export async function run(opts = {}) {
   const o = {
     devdocs: opts.devdocs, only: opts.only, now: opts.now ?? new Date(), log: opts.log ?? console.log,
     runScraper: opts.runScraper ?? defaultRunScraper, fetchEol: opts.fetchEol ?? fetchEolDefault,
-    store: opts.store,
+    store: opts.store, archiveStore: opts.archiveStore ?? null, docdbFormat: opts.docdbFormat ?? DOCDB_FORMAT,
+    cleanup: opts.cleanup ?? cleanupTemp,
   };
   let recipes = opts.recipes ?? JSON.parse(await readFile(join(HERE, 'docs.json'), 'utf8'));
   if (o.only) recipes = recipes.filter((r) => r.doc === o.only);
   if (!recipes.length) { o.log(`no recipes match${o.only ? ` --only ${o.only}` : ''}`); return { exitCode: 1, results: [] }; }
   if (!o.store) {
-    if (opts.dryRun) o.store = await fsStore(resolve(opts.outDir ?? 'out'));
-    else o.store = await (await import('./r2.mjs')).createR2Store();
+    if (opts.dryRun) {
+      const out = resolve(opts.outDir ?? 'out');
+      o.store = await fsStore(out);
+      o.archiveStore = await fsStore(join(out, '_private'));
+    } else {
+      const r2 = await import('./r2.mjs');
+      o.store = await r2.createR2Store();
+      if (process.env.R2_ARCHIVE_BUCKET) o.archiveStore = await r2.createR2Store(process.env, 'R2_ARCHIVE_BUCKET');
+    }
   }
 
   const sqlite3 = await (await import('@sqlite.org/sqlite-wasm')).default();
