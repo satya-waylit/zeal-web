@@ -186,6 +186,66 @@ test('a catalog that cannot load shows the error with Retry; installed docs stil
     await expect(page.locator('#catalogBody')).not.toContainText(ERROR_COPY);
 });
 
+// Each dialog open refetches the catalog. A slow earlier fetch must not land on
+// top of a newer one: only the latest request may set the rows or the error.
+test('a slow, failing earlier catalog fetch does not overwrite a newer one', async ({ page }) => {
+    await bootApp(page);
+    await useCatalog(page, 'catalog.json');
+    let calls = 0;
+    let releaseFirst;
+    const firstHeld = new Promise((r) => { releaseFirst = r; });
+    let firstSeen;
+    const firstArrived = new Promise((r) => { firstSeen = r; });
+    await page.route('**/catalog.json', async (route) => {
+        if (++calls === 1) {
+            firstSeen();
+            await firstHeld;
+            await route.fulfill({ status: 500, body: 'down' });
+        } else {
+            await route.continue();
+        }
+    });
+
+    await openDialog(page);
+    await firstArrived;
+    await closeDialog(page);
+    await openDialog(page);
+    await expect(row(page, 'click')).toBeVisible();
+
+    releaseFirst();
+    await expect.poll(() => calls).toBe(2);
+    await page.waitForTimeout(500);
+    await expect(row(page, 'click')).toBeVisible();
+    await expect(page.locator('#catalogBody')).not.toContainText(ERROR_COPY);
+});
+
+test('clearing the catalog URL while a fetch is in flight keeps the "not set up" state', async ({ page }) => {
+    await bootApp(page);
+    await useCatalog(page, 'catalog.json');
+    let releaseFirst;
+    const firstHeld = new Promise((r) => { releaseFirst = r; });
+    let firstSeen;
+    const firstArrived = new Promise((r) => { firstSeen = r; });
+    await page.route('**/catalog.json', async (route) => {
+        firstSeen();
+        await firstHeld;
+        await route.continue();
+    });
+
+    await openDialog(page);
+    await firstArrived;
+    await closeDialog(page);
+    await page.evaluate(() => localStorage.removeItem('zeal-catalog-url'));
+    await openDialog(page);
+    const unset = 'No docs catalog is set up yet. You can still add docs from local files.';
+    await expect(page.locator('#catalogBody')).toContainText(unset);
+
+    releaseFirst();
+    await page.waitForTimeout(500);
+    await expect(page.locator('#catalogBody')).toContainText(unset);
+    await expect(row(page, 'click')).toHaveCount(0);
+});
+
 test('with no catalog URL configured the dialog says so, without Retry, and offers local import', async ({ page }) => {
     await bootApp(page);
     await openDialog(page);

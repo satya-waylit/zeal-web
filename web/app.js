@@ -533,9 +533,10 @@ async function openByPath(docsetId, path, fragment = '') {
     const row = registry.rowByPath(docsetId, path, fragment);
     const frag = splitPath(path, fragment).frag;
     if (!row) {
-        const token = openToken;
+        // Reserve a navigation before the read, so a later navigation (another
+        // link, a result, or a slower/faster page read) supersedes this one.
+        const token = ++openToken;
         const page = await pageRow(docsetId, path, frag);
-        // Skip if something else opened while the page was read.
         if (page && token === openToken) { clearSelection(); openDoc(page); }
         return;
     }
@@ -829,28 +830,31 @@ function resolvedCatalogUrl() {
     return raw ? new URL(raw, location.href).href : '';
 }
 
+// Bumped by every refresh: only the latest fetch may write `cat`, so a slow
+// earlier request (or one for a URL since cleared) can't overwrite newer state.
+let catalogGen = 0;
 async function refreshCatalog() {
+    const gen = ++catalogGen;
     cat.url = resolvedCatalogUrl();
     cat.unset = !cat.url;
     if (cat.unset) {
         // No catalog configured: not an error, and nothing to retry.
         cat.data = null;
         cat.error = null;
+        cat.loading = false;
         renderCatalog();
         return;
     }
     cat.loading = true;
     renderCatalog();
-    try {
-        cat.data = await loadCatalog(cat.url);
-        cat.error = null;
-    } catch (e) {
-        console.warn('[zeal] docs catalog unavailable:', e);
-        cat.data = null;
-        cat.error = e;
-    } finally {
-        cat.loading = false;
-    }
+    let data = null, error = null;
+    try { data = await loadCatalog(cat.url); }
+    catch (e) { error = e; }
+    if (gen !== catalogGen) return; // superseded while fetching
+    if (error) console.warn('[zeal] docs catalog unavailable:', error);
+    cat.data = data;
+    cat.error = error;
+    cat.loading = false;
     renderCatalog();
 }
 

@@ -73,3 +73,33 @@ test('a link to a page with no index entry opens that page', async ({ page }) =>
     await expect(page.locator('#results .result[aria-selected="true"]')).toHaveCount(0);
     await expect(page.locator('#q')).not.toHaveAttribute('aria-activedescendant', /.*/);
 });
+
+// Two entry-less links followed back to back: each page read is async, and the
+// first one finishes first. The navigation made last must win — the reader ends
+// on the second page, not the first.
+test('the last of two quick entry-less links wins', async ({ page }) => {
+    await bootApp(page);
+    await page.evaluate(() => localStorage.setItem('zeal-catalog-url', '/tests/fixtures/catalog/catalog.json'));
+    await page.locator('#getDocsets').click();
+    const chip8 = page.locator('#catalog-list button[data-act="chip"][data-id="click@8"]');
+    await chip8.click();
+    await expect(chip8).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    await page.locator('#catalog button[data-close]').first().click();
+
+    await search(page, 'Options');
+    await results(page).filter({ has: page.locator('.name', { hasText: /^Options$/ }) }).click();
+    await expect(page.locator('.reader-head .rh-name')).toHaveText('Options');
+
+    // Click both in one task, so neither read has finished before the second click.
+    const frame = page.frameLocator('.reader-frame');
+    await frame.locator('body').evaluate((body) => {
+        const link = (t) => [...body.querySelectorAll('a')].find((a) => a.textContent === t);
+        link('chart').click();
+        link('advanced').click();
+    });
+    await expect(page.locator('.reader-head .rh-name')).toHaveText('Advanced', { timeout: 15_000 });
+    await expect(frame.locator('h1')).toHaveText('Advanced');
+    // And it stays there: the earlier read doesn't land late.
+    await page.waitForTimeout(500);
+    await expect(page.locator('.reader-head .rh-name')).toHaveText('Advanced');
+});

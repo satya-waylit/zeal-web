@@ -15,6 +15,8 @@
 //   catalog-badindex.json click 8 is a newer build whose sha256 matches but whose
 //                         searchIndex table was dropped (meta + files intact)
 //
+// guide/advanced is an extra page with no index entry, linked from
+// guide/options alongside chart.js (the reader-links race spec needs two).
 // Every page carries "Release <release>" so a spec can tell which build it is
 // reading, and the 8.1.8 build adds one symbol (click.group) that 8.1.7 lacks.
 //
@@ -47,6 +49,10 @@ async function build(version, release, extraEntries = []) {
     const readJson = (f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
     writeFileSync(join(dir, 'meta.json'), JSON.stringify({ ...readJson('meta.json'), release }));
     const db = readJson('db.json');
+    // A second page with no index entry, linked from guide/options next to
+    // chart.js, so a spec can follow two entry-less links back to back.
+    db['guide/advanced'] = '<h1>Advanced</h1>';
+    db['guide/options'] = db['guide/options'].replace('</p>', ' See <a href="advanced">advanced</a>.</p>');
     for (const k of Object.keys(db)) db[k] += `<p class="fixture-release">Release ${release}</p>`;
     writeFileSync(join(dir, 'db.json'), JSON.stringify(db));
     const index = readJson('index.json');
