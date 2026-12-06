@@ -13,11 +13,10 @@ module Docs
       end
 
       def include_default_entry?
-        false # skip the root page
+        slug != 'index' # skip only the root page
       end
 
       def get_type
-        return 'Guide' if slug == 'index'
         section = slug.split('/').first
         section.tr('_', ' ').capitalize
       end
