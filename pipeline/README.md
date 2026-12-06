@@ -60,7 +60,7 @@ Public bucket (`R2_BUCKET`), fronted by the r2.dev URL or a custom domain:
   right after that doc's own file, so a job that times out keeps every doc already built.
   An entry is only added once its file is uploaded, so the catalog never points at a
   missing file.
-- `docs/<doc>/<version>/<doc>@<version>-<release>-f<docdbFormat>.docdb` - immutable; a new
+- `docs/<doc>/<version>/<doc>@<version>-<release>-f<docdbFormat>-<sha256[0:12]>.docdb` - immutable and content-addressed; a new
   release or docdb format gets a new file name.
 
 Private bucket (`R2_ARCHIVE_BUCKET`), never exposed publicly:

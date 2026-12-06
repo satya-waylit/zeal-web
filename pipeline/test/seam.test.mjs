@@ -57,7 +57,7 @@ assert.deepEqual({ doc: rows[0].doc, name: rows[0].name, color: rows[0].color, i
     { doc: 'click', name: 'Click', color: '#336699', icon: 'Py' });
 assert.deepEqual(rows[0].chips.map((c) => [c.id, c.state]), [['click@8', 'off']]);
 const entry = rows[0].chips[0].entry;
-assert.equal(entry.url, `${BASE}docs/click/8/click@8-8.1.7-f${DOCDB_FORMAT}.docdb`);
+assert.equal(entry.url, `${BASE}docs/click/8/click@8-8.1.7-f${DOCDB_FORMAT}-${entry.sha256.slice(0, 12)}.docdb`);
 const bytes = await downloadVersion(entry, fetchShim);
 assert.equal(bytes.byteLength, entry.size);
 // A tampered copy is refused.

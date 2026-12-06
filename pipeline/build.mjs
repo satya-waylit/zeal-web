@@ -132,7 +132,9 @@ async function buildFrom(dir, recipe, o, state) {
     const { bytes } = await devdocsToDocDb(state.sqlite3, dir, {
       doc: recipe.doc, version, color: recipe.color, icon: recipe.icon, devdocsCommit: commit,
     });
-    const url = `docs/${recipe.doc}/${version}/${id}-${release}-f${o.docdbFormat}.docdb`;
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    // Content-addressed: built_at differs per build, so a key must never map to two byte strings.
+    const url = `docs/${recipe.doc}/${version}/${id}-${release}-f${o.docdbFormat}-${sha256.slice(0, 12)}.docdb`;
     await o.store.put(url, bytes, 'application/octet-stream', IMMUTABLE);
     if (o.archiveStore) {
       await o.archiveStore.put(`archive/${recipe.doc}/${version}/${release}.tar.gz`, await archiveDir(dir), 'application/gzip', 'private, no-store');
@@ -140,7 +142,7 @@ async function buildFrom(dir, recipe, o, state) {
     // Only after the file is uploaded: the catalog must never point at a missing file.
     upsertVersion(state.catalog, recipe, {
       id, version, release, url, size: bytes.byteLength,
-      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sha256,
       published: o.now.toISOString(), docdbFormat: o.docdbFormat,
     }, o.now);
     state.changed = true;

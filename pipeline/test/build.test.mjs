@@ -4,6 +4,7 @@
 // Oracle for build.mjs run() with an in-memory store and a fake scraper.
 //   node pipeline/test/build.test.mjs
 
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -32,6 +33,8 @@ const scraperFor = (release, drop) => async () => {
   return d;
 };
 const arch = mem();
+const nz = (k) => k.replace(/-[0-9a-f]{12}\.docdb$/, '.docdb');
+const hasKey = (st, k) => [...st.m.keys()].some((x) => nz(x) === k);
 const base = { archiveStore: arch, devdocs: '/nonexistent', log: () => {}, fetchEol: async () => [], now: new Date('2026-12-06T00:00:00Z') };
 
 // 1. first run -> new
@@ -41,7 +44,7 @@ ok(r.exitCode === 0 && r.results[0].action === 'new', 'first run is new');
 const cat = await store.getJson('catalog.json');
 const e = cat.docs[0].versions[0];
 ok(e.id === 'click@8' && e.version === '8' && e.release === '8.1.7', 'catalog has click@8');
-ok(e.url === 'docs/click/8/click@8-8.1.7-f1.docdb' && store.m.has(e.url), 'docdb key');
+ok(nz(e.url) === 'docs/click/8/click@8-8.1.7-f1.docdb' && e.url.endsWith(`-${e.sha256.slice(0, 12)}.docdb`) && store.m.has(e.url), 'docdb key');
 ok(/^[0-9a-f]{64}$/.test(e.sha256) && e.size === store.m.get(e.url).bytes.length && e.docdbFormat >= 1 && e.published, 'entry fields');
 ok(store.m.get(e.url).cc.includes('immutable') && store.m.get('catalog.json').cc === 'no-cache', 'cache-control');
 ok(arch.m.has('archive/click/8/8.1.7.tar.gz') && !store.m.has('archive/click/8/8.1.7.tar.gz'), 'archive in private store only');
@@ -56,7 +59,7 @@ ok(r.results[0].action === 'skip' && store.puts.length === 0, 'second run skips 
 // 3. release bump -> republish under new file name
 r = await run({ ...base, store, recipes: [recipe('click')], runScraper: scraperFor('8.2.0') });
 ok(r.results[0].action === 'republish', 'bumped release republishes');
-ok(store.m.has('docs/click/8/click@8-8.2.0-f1.docdb') && arch.m.has('archive/click/8/8.2.0.tar.gz'), 'republish keys');
+ok(hasKey(store, 'docs/click/8/click@8-8.2.0-f1.docdb') && arch.m.has('archive/click/8/8.2.0.tar.gz'), 'republish keys');
 
 // 4. one failing doc
 const s2 = mem();
@@ -68,10 +71,10 @@ ok(r.exitCode === 0 && r.results[0].error === 'boom' && r.results[1].action === 
 const s7 = mem();
 r = await run({ ...base, store: s7, recipes: [recipe('click'), recipe('other')],
   runScraper: async (rc) => { if (rc.doc === 'other') throw new Error('boom'); return scraperFor()(); } });
-ok(s7.puts.join() === 'docs/click/8/click@8-8.1.7-f1.docdb,catalog.json', 'catalog published after doc 1, nothing after failed doc 2');
+ok(s7.puts.map(nz).join() === 'docs/click/8/click@8-8.1.7-f1.docdb,catalog.json', 'catalog published after doc 1, nothing after failed doc 2');
 ok((await s7.getJson('catalog.json')).docs.map((d) => d.doc).join() === 'click', 'doc 1 is in the published catalog');
 const s8 = mem(); const order = [];
-const s8put = s8.put; s8.put = async (k, ...a) => { order.push(k === 'catalog.json' ? `catalog[${(JSON.parse(a[0]).docs.map((d) => d.doc)).join('+')}]` : k); return s8put(k, ...a); };
+const s8put = s8.put; s8.put = async (k, ...a) => { order.push(k === 'catalog.json' ? `catalog[${(JSON.parse(a[0]).docs.map((d) => d.doc)).join('+')}]` : nz(k)); return s8put(k, ...a); };
 await run({ ...base, store: s8, recipes: [recipe('click'), recipe('two', { devdocs: 'two' })], runScraper: scraperFor() });
 ok(order.join() === 'docs/click/8/click@8-8.1.7-f1.docdb,catalog[click],docs/two/8/two@8-8.1.7-f1.docdb,catalog[click+two]',
   `per-doc catalog ordering (${order.join()})`);
@@ -153,7 +156,19 @@ ok([...s3.m.keys()].some((k) => k.startsWith('docs/click/1/')), 'pruned file sta
 const s4 = mem();
 await run({ ...base, store: s4, recipes: [recipe('click')], runScraper: scraperFor(), docdbFormat: 1 });
 r = await run({ ...base, store: s4, recipes: [recipe('click')], runScraper: scraperFor(), docdbFormat: 2 });
-ok(r.results[0].action === 'republish' && s4.m.has('docs/click/8/click@8-8.1.7-f1.docdb') && s4.m.has('docs/click/8/click@8-8.1.7-f2.docdb'), 'format bump gets a new key');
+ok(r.results[0].action === 'republish' && hasKey(s4, 'docs/click/8/click@8-8.1.7-f1.docdb') && hasKey(s4, 'docs/click/8/click@8-8.1.7-f2.docdb'), 'format bump gets a new key');
+
+// 7b. content reverts A -> B -> A: every key carries its own bytes' sha prefix, so no key is reused
+const sRev = mem(); const keys = []; const nonePut = sRev.put;
+sRev.put = async (k, b, ...a) => { if (k.endsWith('.docdb')) keys.push([k, createHash('sha256').update(b).digest('hex')]); return nonePut(k, b, ...a); };
+const withDb = (marker) => async () => {
+  const d = await scraperFor(null, true)();
+  const dbp = join(d, 'db.json'); const db = JSON.parse(await readFile(dbp, 'utf8'));
+  db[Object.keys(db)[0]] += `<!-- ${marker} -->`; await writeFile(dbp, JSON.stringify(db)); return d;
+};
+for (const m of ['A', 'B', 'A']) await run({ ...base, store: sRev, recipes: [recipe('nr', { series: 'none' })], runScraper: withDb(m) });
+ok(keys.length === 3 && new Set(keys.map((k) => k[0])).size === 3, 'A -> B -> A publishes three distinct keys');
+ok(keys.every(([k, sha]) => k.endsWith(`-${sha.slice(0, 12)}.docdb`)), 'every key contains its own bytes sha prefix');
 
 // 8. no release: major recipe fails, none recipe hashes content
 const s5 = mem();
