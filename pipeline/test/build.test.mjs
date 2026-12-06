@@ -7,11 +7,11 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run, runPrepare, defaultRunScraper } from '../build.mjs';
+import { run, runPrepare, defaultRunScraper, findOutputDir } from '../build.mjs';
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.error('  ✗', m); } };
@@ -197,6 +197,34 @@ ok(!existsSync(seen), 'temp dir cleaned up');
 const s6 = mem(); const logs = [];
 r = await run({ ...base, archiveStore: null, log: (m) => logs.push(m), store: s6, recipes: [recipe('click')], runScraper: scraperFor() });
 ok(r.results[0].action === 'new' && logs.some((l) => /R2_ARCHIVE_BUCKET/.test(l)) && ![...s6.m.keys()].some((k) => k.startsWith('archive/')), 'no archive bucket skips archive');
+
+// 12. real-scraper path with an injected exec: Failed!, stale-only, fresh
+{
+  const mkCheckout = async () => { const c = await mkdtemp(join(tmpdir(), 'zeal-co-')); await mkdir(join(c, 'public', 'docs'), { recursive: true }); return c; };
+  const writeOut = async (c, name) => { const d = join(c, 'public', 'docs', name); await cp(fixture, d, { recursive: true }); return d; };
+  const prev = process.env.ZEAL_FAKE_SCRAPER; delete process.env.ZEAL_FAKE_SCRAPER;
+  try {
+    const rc = recipe('click');
+    // Failed! with exit 0 -> fails, even though a stale dir exists
+    let c = await mkCheckout(); await writeOut(c, 'click');
+    let err; try { await defaultRunScraper(rc, c, { exec: () => 'Failed!\n' }); } catch (e) { err = e; }
+    ok(err && /Failed!/.test(err.message), 'Failed! with exit 0 fails the doc');
+    // exec "succeeds" without producing output; the stale dir was cleared -> fails
+    c = await mkCheckout(); const stale = await writeOut(c, 'click~old');
+    err = undefined; try { await defaultRunScraper(rc, c, { exec: () => 'ok' }); } catch (e) { err = e; }
+    ok(err && /no fresh/.test(err.message) && !existsSync(stale), 'stale-only output fails and is cleared');
+    // stale dir kept (not cleared) is also rejected by the freshness check
+    c = await mkCheckout(); const d = await writeOut(c, 'click');
+    const old = new Date(Date.now() - 3600_000);
+    for (const f of ['meta.json', 'index.json', 'db.json']) await utimes(join(d, f), old, old);
+    err = undefined; try { await findOutputDir(c, 'click', Date.now()); } catch (e) { err = e; }
+    ok(err && /no fresh/.test(err.message), 'findOutputDir rejects old files');
+    // fresh output
+    c = await mkCheckout(); await writeOut(c, 'click~old');
+    const got = await defaultRunScraper(rc, c, { exec: async () => { await writeOut(c, 'click~new'); return 'done'; } });
+    ok(basename(got) === 'click~new', 'fresh output accepted');
+  } finally { if (prev !== undefined) process.env.ZEAL_FAKE_SCRAPER = prev; }
+}
 
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

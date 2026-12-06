@@ -5,7 +5,7 @@
 //   node pipeline/build.mjs --devdocs <checkout> [--only <doc>] [--dry-run]
 
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,17 +20,47 @@ import { DOCDB_FORMAT } from '../web/docdb.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
-/** Newest (by mtime) dir in <checkout>/public/docs named `slug` or starting with `slug~`. */
-export async function findOutputDir(checkout, slug) {
+const isOutputName = (name, slug) => name === slug || name.startsWith(`${slug}~`);
+const CLOCK_TOLERANCE_MS = 2000;
+
+/** Delete previous `slug` / `slug~*` output dirs so only a fresh scrape can satisfy findOutputDir. */
+export async function clearOutputDirs(checkout, slug) {
+  const base = join(checkout, 'public', 'docs');
+  let names = [];
+  try { names = await readdir(base); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  for (const name of names) if (isOutputName(name, slug)) await rm(join(base, name), { recursive: true, force: true });
+}
+
+/**
+ * Newest (by mtime) dir in <checkout>/public/docs named `slug` or starting with `slug~`, accepted
+ * only if meta.json, index.json and db.json all exist and were written at/after `since` (ms epoch).
+ */
+export async function findOutputDir(checkout, slug, since = 0) {
   const base = join(checkout, 'public', 'docs');
   let best = null;
   for (const name of await readdir(base)) {
-    if (name !== slug && !name.startsWith(`${slug}~`)) continue;
-    const s = await stat(join(base, name));
-    if (s.isDirectory() && (!best || s.mtimeMs > best.mtimeMs)) best = { path: join(base, name), mtimeMs: s.mtimeMs };
+    if (!isOutputName(name, slug)) continue;
+    const dir = join(base, name);
+    const s = await stat(dir);
+    if (!s.isDirectory()) continue;
+    let fresh = true;
+    for (const f of ['meta.json', 'index.json', 'db.json']) {
+      try { if ((await stat(join(dir, f))).mtimeMs < since - CLOCK_TOLERANCE_MS) fresh = false; } catch { fresh = false; }
+    }
+    if (fresh && (!best || s.mtimeMs > best.mtimeMs)) best = { path: dir, mtimeMs: s.mtimeMs };
   }
-  if (!best) throw new Error(`no DevDocs output for "${slug}" in ${base}`);
+  if (!best) throw new Error(`no fresh DevDocs output for "${slug}" in ${base}`);
   return best.path;
+}
+
+/** Run a command, tee its output to our stdout/stderr, and return it. Throws on non-zero exit. */
+export function execCapture(cmd, args, opts) {
+  const r = spawnSync(cmd, args, { ...opts, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`${cmd} exited ${r.status}`);
+  return `${r.stdout ?? ''}${r.stderr ?? ''}`;
 }
 
 /**
@@ -53,7 +83,7 @@ export function runPrepare(recipe, checkout) {
  * Default scraper: overlay + prepare + thor in a DevDocs checkout (or a fixture copy under
  * ZEAL_FAKE_SCRAPER, which ignores `prepare`).
  */
-export async function defaultRunScraper(recipe, checkout) {
+export async function defaultRunScraper(recipe, checkout, { exec = execCapture } = {}) {
   if (process.env.ZEAL_FAKE_SCRAPER) {
     const tmp = await mkdtemp(join(tmpdir(), 'zeal-fake-'));
     await cp(process.env.ZEAL_FAKE_SCRAPER, tmp, { recursive: true });
@@ -62,8 +92,12 @@ export async function defaultRunScraper(recipe, checkout) {
   const overlay = join(HERE, 'overlay');
   if (recipe.overlay && existsSync(overlay)) await cp(overlay, checkout, { recursive: true });
   runPrepare(recipe, checkout);
-  execFileSync('bundle', ['exec', 'thor', 'docs:generate', recipe.devdocs, '--force'], { cwd: checkout, stdio: 'inherit' });
-  return findOutputDir(checkout, recipe.devdocs);
+  // DevDocs can print "Failed!" and still exit 0; never fall back to an earlier build's output.
+  await clearOutputDirs(checkout, recipe.devdocs);
+  const started = Date.now();
+  const out = await exec('bundle', ['exec', 'thor', 'docs:generate', recipe.devdocs, '--force'], { cwd: checkout });
+  if (/Failed!/.test(String(out ?? ''))) throw new Error(`DevDocs scrape of "${recipe.devdocs}" reported Failed!`);
+  return findOutputDir(checkout, recipe.devdocs, started);
 }
 
 /** Remove scraper temp copies we created (zeal-fake-*) once converted. */
