@@ -31,18 +31,17 @@ Electron. The browser never scrapes or converts anything except a local import.
   (alternative: pin a commit and bump it by hand; more stable, staler).
 - Support timelines come from endoflife.date where it lists the project (alternative: hand-listed
   support dates per recipe).
+- The catalog address is one config value, R2's default `*.r2.dev` address until a custom
+  domain is set up (alternative: require a custom domain first).
+- Strictly latest-only at first, even where DevDocs already has older supported versions; those
+  arrive only as the support rule keeps them (alternative: build them from the start).
 - Tests install fixture docs by writing them into browser storage before the app boots, not via
   any test-only code in the app (alternative: a hidden test hook in the app).
 
 ## Open questions
 
-- What public address should serve the catalog and files: an R2 custom domain such as
-  `docs.<your-domain>`, or R2's default `*.r2.dev` address? — The plan keeps it in one config
-  value; it only needs a value before phase 3 ships.
-- DevDocs already has scrapers for some still-supported older versions (Django 4.2 LTS, older
-  Python 3.x). Build those from the start, or strictly latest-only at first? — The plan builds
-  latest only and adds them when the support rule asks; answering "from the start" is a one-line
-  change to the version rule.
+None. Before phase 3 ships, the owner supplies the R2 bucket, credentials and public address
+(`*.r2.dev` until a custom domain exists); it lives in one config value.
 
 ## What changes for users
 
