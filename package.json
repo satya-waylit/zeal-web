@@ -4,7 +4,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "test:unit": "node fuzzy.test.mjs && node web/docpack.test.mjs && node web/docdb.test.mjs && node web/feeds.test.mjs && node --test web/tarix.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs",
+    "test:unit": "node fuzzy.test.mjs && node web/docpack.test.mjs && node web/docdb.test.mjs && node web/docset-convert.test.mjs && node web/feeds.test.mjs && node --test web/tarix.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "test:fixtures": "node web/tests/fixtures/make-fixture-docset.mjs",
