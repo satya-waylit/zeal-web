@@ -5,11 +5,11 @@
 //   node pipeline/test/build.test.mjs
 
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run } from '../build.mjs';
+import { run, runPrepare, defaultRunScraper } from '../build.mjs';
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.error('  ✗', m); } };
@@ -44,7 +44,8 @@ ok(e.url === 'docs/click/8/click@8-8.1.7-f1.docdb' && store.m.has(e.url), 'docdb
 ok(/^[0-9a-f]{64}$/.test(e.sha256) && e.size === store.m.get(e.url).bytes.length && e.docdbFormat >= 1 && e.published, 'entry fields');
 ok(store.m.get(e.url).cc.includes('immutable') && store.m.get('catalog.json').cc === 'no-cache', 'cache-control');
 ok(arch.m.has('archive/click/8/8.1.7.tar.gz') && !store.m.has('archive/click/8/8.1.7.tar.gz'), 'archive in private store only');
-ok(store.puts.at(-1) === 'catalog.json', 'catalog uploaded last');
+ok(store.puts.join() === `${e.url},catalog.json`, 'docdb uploaded, then the catalog');
+ok(cat.generated === base.now.toISOString(), 'catalog generated stamped with the run clock');
 
 // 2. same release -> skip, no uploads
 store.puts.length = 0;
@@ -61,6 +62,53 @@ const s2 = mem();
 r = await run({ ...base, store: s2, recipes: [recipe('bad'), recipe('click')],
   runScraper: async (rc) => { if (rc.doc === 'bad') throw new Error('boom'); return scraperFor()(); } });
 ok(r.exitCode === 0 && r.results[0].error === 'boom' && r.results[1].action === 'new', 'one failure does not block others');
+// 4b. per-doc catalog: each changed doc's catalog follows right after its own file,
+// and a failure in doc 2 still leaves doc 1 in the published catalog.
+const s7 = mem();
+r = await run({ ...base, store: s7, recipes: [recipe('click'), recipe('other')],
+  runScraper: async (rc) => { if (rc.doc === 'other') throw new Error('boom'); return scraperFor()(); } });
+ok(s7.puts.join() === 'docs/click/8/click@8-8.1.7-f1.docdb,catalog.json', 'catalog published after doc 1, nothing after failed doc 2');
+ok((await s7.getJson('catalog.json')).docs.map((d) => d.doc).join() === 'click', 'doc 1 is in the published catalog');
+const s8 = mem(); const order = [];
+const s8put = s8.put; s8.put = async (k, ...a) => { order.push(k === 'catalog.json' ? `catalog[${(JSON.parse(a[0]).docs.map((d) => d.doc)).join('+')}]` : k); return s8put(k, ...a); };
+await run({ ...base, store: s8, recipes: [recipe('click'), recipe('two', { devdocs: 'two' })], runScraper: scraperFor() });
+ok(order.join() === 'docs/click/8/click@8-8.1.7-f1.docdb,catalog[click],docs/two/8/two@8-8.1.7-f1.docdb,catalog[click+two]',
+  `per-doc catalog ordering (${order.join()})`);
+// A job killed mid-way (doc 2 hangs, as on a timeout) has already published doc 1.
+const s9 = mem(); let hung;
+const hang = new Promise((res) => { hung = res; });
+const pending = run({ ...base, store: s9, recipes: [recipe('click'), recipe('two', { devdocs: 'two' })],
+  runScraper: async (rc) => { if (rc.doc === 'two') { hung(); return new Promise(() => {}); } return scraperFor()(); } });
+await hang; void pending; // never settles; the process exits at the end of the test
+const c9 = await s9.getJson('catalog.json');
+ok(c9 && c9.docs.map((d) => d.doc).join() === 'click', 'doc 1 is published while doc 2 is still running');
+ok(c9 && c9.docs.every((d) => d.versions.every((v) => s9.m.has(v.url))), 'catalog never points at a missing file');
+// A catalog upload failure is retried with the next changed doc.
+const s10 = mem(); const s10put = s10.put; let failCat = true;
+s10.put = async (k, ...a) => { if (k === 'catalog.json' && failCat) { failCat = false; throw new Error('503'); } return s10put(k, ...a); };
+r = await run({ ...base, store: s10, recipes: [recipe('click'), recipe('two', { devdocs: 'two' })], runScraper: scraperFor() });
+ok(/catalog upload/.test(r.results[0].error) && r.results[1].action === 'new'
+  && (await s10.getJson('catalog.json')).docs.map((d) => d.doc).join() === 'click,two', 'failed catalog upload retried by the next doc');
+
+// 4c. prepare: runs in the checkout before generate; a failing prepare fails just that doc.
+const co = await mkdtemp(join(tmpdir(), 'zeal-checkout-'));
+runPrepare({ doc: 'p', prepare: 'echo ok > prepared.txt' }, co);
+ok(existsSync(join(co, 'prepared.txt')), 'prepare runs with cwd = checkout');
+runPrepare({ doc: 'p' }, co); // no prepare: no-op
+let perr; try { runPrepare({ doc: 'p', prepare: 'false | true' }, co); } catch (err) { perr = err; }
+ok(perr && /prepare for "p" failed/.test(perr.message), 'pipefail: a failing stage fails prepare');
+const s11 = mem();
+const prevFake = process.env.ZEAL_FAKE_SCRAPER; delete process.env.ZEAL_FAKE_SCRAPER;
+r = await run({ ...base, devdocs: co, store: s11, recipes: [recipe('prep', { prepare: 'exit 3' }), recipe('click')],
+  runScraper: async (rc, checkout) => (rc.doc === 'prep' ? defaultRunScraper(rc, checkout) : scraperFor()()) });
+if (prevFake !== undefined) process.env.ZEAL_FAKE_SCRAPER = prevFake;
+ok(/prepare for "prep" failed \(exit 3\)/.test(r.results[0].error ?? '') && r.results[1].action === 'new' && r.exitCode === 0,
+  'failing prepare fails only that doc');
+process.env.ZEAL_FAKE_SCRAPER = fixture;
+let fakeDir; try { fakeDir = await defaultRunScraper(recipe('click', { prepare: 'exit 9' }), co); } finally { if (prevFake === undefined) delete process.env.ZEAL_FAKE_SCRAPER; else process.env.ZEAL_FAKE_SCRAPER = prevFake; }
+ok(fakeDir && existsSync(join(fakeDir, 'meta.json')), 'fake scraper ignores prepare');
+await rm(co, { recursive: true, force: true }); if (fakeDir) await rm(fakeDir, { recursive: true, force: true });
+
 // 5. all failing -> non-zero
 r = await run({ ...base, store: mem(), recipes: [recipe('bad')], runScraper: async () => { throw new Error('x'); } });
 ok(r.exitCode === 1, 'all failed -> exit 1');

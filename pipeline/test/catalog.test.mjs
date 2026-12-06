@@ -37,6 +37,13 @@ c = removeVersion(c, 'django', '5.9');
 c = removeVersion(c, 'django', '5.1');
 assert.equal(c.docs.length, 0);
 
+// An injected clock stamps `generated`.
+const t1 = new Date('2026-01-02T03:04:05Z'), t2 = new Date('2026-02-03T04:05:06Z');
+c = upsertVersion(emptyCatalog(), recipe, entry('5.1'), t1);
+assert.equal(c.generated, t1.toISOString());
+c = removeVersion(c, 'django', '5.1', t2);
+assert.equal(c.generated, t2.toISOString());
+
 // docs.json recipes
 const recipes = JSON.parse(readFileSync(new URL('../docs.json', import.meta.url), 'utf8'));
 const ids = ['htmx', 'django-crispy-forms', 'celery', 'click', 'python', 'django', 'javascript', 'bash', 'lua', 'redis', 'go', 'rust', 'postgresql'];
@@ -48,6 +55,8 @@ for (const r of recipes) {
   assert.ok(r.eol === null || typeof r.eol === 'string', `${r.doc} eol`);
   assert.match(r.color, /^#[0-9a-f]{6}$/i, `${r.doc} color`);
   assert.ok(r.icon.length <= 2, `${r.doc} icon`);
+  // Optional shell command run in the DevDocs checkout before generate.
+  assert.ok(r.prepare === undefined || (typeof r.prepare === 'string' && r.prepare.trim() !== ''), `${r.doc} prepare`);
 }
 assert.equal(recipes.find((r) => r.doc === 'javascript').series, 'none');
 assert.equal(recipes.find((r) => r.doc === 'django-crispy-forms').overlay, true);

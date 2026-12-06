@@ -33,7 +33,23 @@ export async function findOutputDir(checkout, slug) {
   return best.path;
 }
 
-/** Default scraper: overlay + thor in a DevDocs checkout (or a fixture copy under ZEAL_FAKE_SCRAPER). */
+/**
+ * Run a recipe's optional `prepare` shell command in the DevDocs checkout (e.g. to fetch the local
+ * sources a FileScraper reads). A non-zero exit throws, which fails just that doc.
+ */
+export function runPrepare(recipe, checkout) {
+  if (!recipe.prepare) return;
+  try {
+    execFileSync('bash', ['-eo', 'pipefail', '-c', recipe.prepare], { cwd: checkout, stdio: 'inherit' });
+  } catch (e) {
+    throw new Error(`prepare for "${recipe.doc}" failed (${e.status != null ? `exit ${e.status}` : e.message})`);
+  }
+}
+
+/**
+ * Default scraper: overlay + prepare + thor in a DevDocs checkout (or a fixture copy under
+ * ZEAL_FAKE_SCRAPER, which ignores `prepare`).
+ */
 export async function defaultRunScraper(recipe, checkout) {
   if (process.env.ZEAL_FAKE_SCRAPER) {
     const tmp = await mkdtemp(join(tmpdir(), 'zeal-fake-'));
@@ -42,6 +58,7 @@ export async function defaultRunScraper(recipe, checkout) {
   }
   const overlay = join(HERE, 'overlay');
   if (recipe.overlay && existsSync(overlay)) await cp(overlay, checkout, { recursive: true });
+  runPrepare(recipe, checkout);
   execFileSync('bundle', ['exec', 'thor', 'docs:generate', recipe.devdocs, '--force'], { cwd: checkout, stdio: 'inherit' });
   return findOutputDir(checkout, recipe.devdocs);
 }
@@ -117,11 +134,12 @@ async function buildFrom(dir, recipe, o, state) {
     if (o.archiveStore) {
       await o.archiveStore.put(`archive/${recipe.doc}/${version}/${release}.tar.gz`, await archiveDir(dir), 'application/gzip', 'private, no-store');
     } else o.log(`  ${recipe.doc}: R2_ARCHIVE_BUCKET not set; skipping archive`);
+    // Only after the file is uploaded: the catalog must never point at a missing file.
     upsertVersion(state.catalog, recipe, {
       id, version, release, url, size: bytes.byteLength,
       sha256: createHash('sha256').update(bytes).digest('hex'),
       published: o.now.toISOString(), docdbFormat: o.docdbFormat,
-    });
+    }, o.now);
     state.changed = true;
   }
 
@@ -133,7 +151,7 @@ async function buildFrom(dir, recipe, o, state) {
       try { supported = supportedSeries(await o.fetchEol(recipe.eol), o.now); } catch (e) { o.log(`  ${recipe.doc}: endoflife.date unavailable (${e.message}); no extra supported versions`); }
     }
     const { drop } = prune(cur.versions.map((v) => v.version), { keep: recipe.keep, supported });
-    for (const v of drop) { removeVersion(state.catalog, recipe.doc, v); state.changed = true; }
+    for (const v of drop) { removeVersion(state.catalog, recipe.doc, v, o.now); state.changed = true; }
   }
   return action;
 }
@@ -163,19 +181,33 @@ export async function run(opts = {}) {
   const sqlite3 = await (await import('@sqlite.org/sqlite-wasm')).default();
   const state = { sqlite3, catalog: (await o.store.getJson('catalog.json')) ?? emptyCatalog(), changed: false };
   const results = [];
+  // Publish the catalog after every doc that changed it, right after that doc's own file, so a
+  // job timeout or a later failure keeps every doc already built. A catalog entry is only added
+  // once its file is uploaded, so each published catalog points at files that exist.
+  const publishCatalog = async () => {
+    if (!state.changed) return;
+    state.catalog.generated = o.now.toISOString();
+    await o.store.put('catalog.json', JSON.stringify(state.catalog, null, 2), 'application/json', 'no-cache');
+    state.changed = false;
+  };
   for (const recipe of recipes) {
+    let result;
     try {
       const action = await buildOne(recipe, o, state);
       o.log(`${recipe.doc}: ${action}`);
-      results.push({ doc: recipe.doc, action });
+      result = { doc: recipe.doc, action };
     } catch (e) {
       o.log(`${recipe.doc}: FAILED ${e.message}`);
-      results.push({ doc: recipe.doc, error: e.message });
+      result = { doc: recipe.doc, error: e.message };
     }
-  }
-  if (state.changed) {
-    state.catalog.generated = o.now.toISOString();
-    await o.store.put('catalog.json', JSON.stringify(state.catalog, null, 2), 'application/json', 'no-cache'); // last
+    try {
+      await publishCatalog();
+    } catch (e) {
+      // Stays changed: the next doc's publish retries with this doc's entry included.
+      o.log(`${recipe.doc}: FAILED catalog upload ${e.message}`);
+      if (!result.error) result = { doc: recipe.doc, error: `catalog upload: ${e.message}` };
+    }
+    results.push(result);
   }
   return { exitCode: results.every((r) => r.error) ? 1 : 0, results };
 }
