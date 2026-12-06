@@ -930,14 +930,23 @@ async function installVersion(row, chip) {
 }
 
 // A chip click: off -> install, on -> remove, update -> update.
+// Remove under the same per-id busy lock installs and updates take, so a
+// remove can't race an in-flight download of that id (which would otherwise
+// reinstall it afterwards), and a second click is ignored. Used by the `on`
+// chip and the Installed list's Remove (catalog versions and local imports).
+async function removeLocked(id) {
+    if (cat.busy.has(id)) return;
+    cat.busy.add(id);
+    try { await removeDocsetUI(id); }
+    finally { cat.busy.delete(id); renderCatalog(); }
+}
+
 async function onChip(id) {
     const row = cat.rows.find((r) => r.chips.some((c) => c.id === id));
     const chip = row?.chips.find((c) => c.id === id);
     if (!chip || cat.busy.has(id)) return;
     if (chip.state === 'on') {
-        cat.busy.add(id);
-        try { await removeDocsetUI(id); }
-        finally { cat.busy.delete(id); renderCatalog(); }
+        await removeLocked(id);
     } else {
         await installVersion(row, chip);
     }
@@ -1020,7 +1029,7 @@ async function renderCatalog() {
             <span class="cat-dot"></span>
             <span class="cat-meta"><span class="cat-name">${esc(d.label)}</span>
                 <span class="cat-sub">${chipState.get(d.id) === 'update' ? 'Update available · ' : ''}${d.rows.length.toLocaleString()} symbols</span></span>
-            <button class="cat-btn danger" type="button" data-act="remove" data-id="${escAttr(d.id)}" data-name="${escAttr(d.name)}">Remove</button>
+            <button class="cat-btn danger" type="button" data-act="remove" data-id="${escAttr(d.id)}" data-name="${escAttr(d.name)}"${cat.busy.has(d.id) ? ' disabled aria-busy="true"' : ''}>Remove</button>
         </li>`).join('');
 
     const usage = est && est.usage != null
@@ -1106,8 +1115,11 @@ function wireCatalog() {
         if (!btn) return;
         const act = btn.dataset.act;
         if (act === 'remove') {
+            // Busy (mid-download, mid-update or mid-removal): ignore, even if the
+            // button was rendered before the lock was taken.
+            if (cat.busy.has(btn.dataset.id)) return;
             // Two-click confirm, inline on the button (no native dialog).
-            if (btn.dataset.confirm) { removeDocsetUI(btn.dataset.id); }
+            if (btn.dataset.confirm) { removeLocked(btn.dataset.id); }
             else {
                 btn.dataset.confirm = '1'; btn.textContent = 'Confirm';
                 setTimeout(() => { if (btn.isConnected) { delete btn.dataset.confirm; btn.textContent = 'Remove'; } }, 2500);

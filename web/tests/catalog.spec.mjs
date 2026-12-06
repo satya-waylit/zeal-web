@@ -385,3 +385,46 @@ test('a version with an update can be removed without updating it', async ({ pag
     await expect(page.locator('#docsetList .rail-item')).toHaveCount(0);
     expect(await manifest(page)).toEqual([]);
 });
+
+test('Remove is locked while that version is updating; the update lands cleanly', async ({ page }) => {
+    await bootApp(page);
+    await useCatalog(page, 'catalog.json');
+    await openDialog(page);
+    await chip(page, 'click@8').click();
+    await expect(chip(page, 'click@8')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    await closeDialog(page);
+
+    // Hold the 8.1.8 download until the test lets it go.
+    let release;
+    const held = new Promise((r) => { release = r; });
+    let requested = false;
+    await page.route('**/catalog/docs/click/8/*8.1.8*.docdb', async (route) => {
+        requested = true;
+        await held;
+        await route.continue();
+    });
+
+    await useCatalog(page, 'catalog-update.json');
+    await openDialog(page);
+    const remove = page.locator('#catalog [data-act="remove"][data-id="click@8"]');
+    await expect(remove).toBeEnabled();
+    await row(page, 'click').locator('[data-act="update-doc"]').click();
+    await expect.poll(() => requested).toBe(true);
+
+    // Mid-update: Remove is disabled, and clicks that reach it anyway do nothing.
+    await expect(remove).toBeDisabled();
+    await remove.dispatchEvent('click');
+    await remove.dispatchEvent('click');
+    await expect(remove).not.toHaveText(/Confirm/);
+
+    release();
+    await expect(chip(page, 'click@8')).toHaveAttribute('data-state', 'on', { timeout: 15_000 });
+    await expect(page.locator('#toast')).toHaveText('Updated Click 8.');
+    await expect(remove).toHaveCount(0);           // up to date: its chip removes it now
+    const [m] = await manifest(page);
+    expect([m.id, m.release]).toEqual(['click@8', '8.1.8']);
+
+    await page.reload();
+    await expect(page.locator('#q')).toBeEnabled({ timeout: 20_000 });
+    await expect(page.locator('#docsetList .rail-item .label')).toHaveText(['Click 8']);
+});
