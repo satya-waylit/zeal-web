@@ -32,3 +32,7 @@ Docker.docset.zip
 
 # Pipeline dry-run output
 out/
+
+# Deployable site build (deploy/build-site.mjs) and Wrangler state
+dist/
+.wrangler/

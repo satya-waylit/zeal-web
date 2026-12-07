@@ -1,0 +1,59 @@
+name: deploy
+# Every push to main runs CI, then deploys the web app to Cloudflare Workers (static assets)
+# from the `release` environment, which only main can deploy to. The environment holds
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (secrets) and CATALOG_URL (variable).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  ci:
+    name: ci
+    uses: $/.github/workflows/ci.yml
+  app:
+    name: deploy app
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: release
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # No dependency cache in a job that holds deploy credentials.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - name: Build site
+        env:
+          CATALOG_URL: ${{ vars.CATALOG_URL }}
+        run: |
+          [ -n "$CATALOG_URL" ] || echo "::warning::CATALOG_URL is not set in the release environment; the app deploys with no docs catalog."
+          pnpm run build:site
+      - name: Deploy
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        # An explicit bash shell adds pipefail, so a failed deploy isn't hidden by tee.
+        shell: bash
+        run: |
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is not set in the release environment."
+              exit 1
+            fi
+          done
+          pnpm exec wrangler deploy | tee "$RUNNER_TEMP/wrangler.log"
+          url=$(grep -oE 'https://[^ ]+\.workers\.dev' "$RUNNER_TEMP/wrangler.log" | head -n 1 || true)
+          echo "url=$url" >> "$GITHUB_OUTPUT"

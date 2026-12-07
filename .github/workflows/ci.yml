@@ -1,17 +1,19 @@
-name: test
+name: ci
+# Pull requests run this directly. Pushes to main run it through deploy.yml, which calls it
+# before deploying, so main isn't tested twice.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     name: unit and e2e
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,5 +25,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:unit
+      # The deployable site and its Workers config, checked without credentials.
+      - name: Build site
+        run: pnpm run build:site
+      - name: Check Wrangler config
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: pnpm exec wrangler deploy --dry-run
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm run test:e2e

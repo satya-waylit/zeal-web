@@ -14,34 +14,33 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  # `secrets` can't be read in a job-level `if`, so this job checks them through env and
-  # exposes the answer as an output. Until the R2 secrets exist, build is skipped (not failed).
-  check:
-    name: check R2 secrets
+  # Publishing to R2 is a deployment: the R2 secrets live in the `release` environment, which
+  # only main can deploy to. The first step fails the run, naming what is missing, until they
+  # are set.
+  build:
+    name: build and publish
+    environment:
+      name: release
+      url: ${{ vars.CATALOG_URL }}
     runs-on: ubuntu-24.04
-    outputs:
-      configured: ${{ steps.r2.outputs.configured }}
+    timeout-minutes: 240
     steps:
-      - id: r2
+      - name: Check R2 secrets
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        shell: bash
         run: |
-          if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_BUCKET" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::R2 secrets are not set (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET); skipping the docs build."
+          missing=()
+          for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Not set in the release environment: ${missing[*]}"
+            exit 1
           fi
-  build:
-    needs: check
-    name: build and publish
-    if: needs.check.outputs.configured == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

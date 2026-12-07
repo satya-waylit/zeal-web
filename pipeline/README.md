@@ -35,10 +35,10 @@ pick up new doc versions. The `zizmor` workflow audits `.github/` on every chang
 ## R2 environment
 
 `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (public bucket),
-and optionally `R2_ARCHIVE_BUCKET` (a separate private bucket). In CI these are repository
-secrets used by `.github/workflows/docsets.yml`; until the first four are all set, its build
-job is skipped (a `check` job reports the missing secrets as a notice). The build job's
-timeout is 240 minutes. When `R2_ARCHIVE_BUCKET` is unset, archiving is skipped with a log
+and optionally `R2_ARCHIVE_BUCKET` (a separate private bucket). In CI these are secrets of
+the `release` environment, used by `.github/workflows/docsets.yml`; until the first four are
+all set, its first step fails the run and names the missing ones. The build job's timeout is
+240 minutes. When `R2_ARCHIVE_BUCKET` is unset, archiving is skipped with a log
 line.
 
 ### CORS on the public bucket
@@ -62,7 +62,8 @@ applies to the whole bucket, which only holds `catalog.json` and `docs/`:
 ]
 ```
 
-Replace the origins with yours (scheme + host + port, no trailing slash). The private
+Replace the origins with yours (scheme + host + port, no trailing slash): the app's Workers
+URL (`https://zeal-web.<subdomain>.workers.dev`) and any custom domain on it. The private
 archive bucket needs no CORS policy.
 
 ## Bucket layout

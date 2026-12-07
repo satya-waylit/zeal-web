@@ -75,8 +75,10 @@ docsets.
 ## P1 — table stakes
 
 ### 🟡 CI
-- ✅ `.github/workflows/test.yml` runs `test:unit` + `test:e2e` (Playwright) on PRs
-  and pushes to main; `docsets.yml` runs the weekly scrape + R2 upload.
+- ✅ `.github/workflows/ci.yml` runs `test:unit`, the site build and `test:e2e`
+  (Playwright) on PRs; `deploy.yml` runs it on each push to main, then deploys the app
+  to Cloudflare Workers from the `release` environment; `docsets.yml` runs the weekly
+  scrape + R2 upload from the same environment.
 - ⬜ Cache the Playwright browser; gate merges on green (branch protection).
 - ✅ Hardened the one timing-flaky e2e (`reader-theme` "re-themes live" raced the
   async `srcdoc` set — now polls for a settled srcdoc before toggling).
@@ -176,7 +178,8 @@ release.*** The work, by bucket:
 - ⬜ **Browser support matrix** — declare + test the Chromium / Firefox / Safari
   story (File System Access is Chromium-only; the webkitdirectory + zip paths cover
   the rest; the catalog path needs only `fetch`, OPFS and a Service Worker).
-- ⬜ **Distribution & ops** — hosting/deploy story, PWA self-update messaging,
+- 🟡 **Distribution & ops** — hosting/deploy done (Cloudflare Workers static assets,
+  `deploy.yml`); PWA self-update messaging,
   optional error monitoring.
 - 🟡 **End-user docs** — `docs/USER_GUIDE.md` covers the catalog and local import;
   still to add: a supported-browsers table that matches the test matrix.
@@ -187,9 +190,10 @@ release.*** The work, by bucket:
 
 1. ⬜ **Create the R2 bucket and set the catalog URL** — a public bucket for
    `catalog.json` + `docs/`, an optional private bucket for archives, the repo
-   secrets and vars, the bucket's CORS policy (`pipeline/README.md`), then set
-   `DEFAULT_CATALOG_URL` in `web/config.mjs`. Until then the app ships with no
-   catalog and only local import works, and the scheduled build job is skipped.
+   `release` environment's secrets and `CATALOG_URL` variable (README, "CI and
+   deployment"), and the bucket's CORS policy (`pipeline/README.md`). Until then the app
+   deploys with no catalog and only local import works, and the scheduled build fails
+   naming the missing secrets.
 2. ⬜ **Verify the first CI scrape** — run `docsets.yml` (manual dispatch, `only` one
    doc first). Check in particular that the **`crispy_forms` overlay scraper** works
    against the live site (it has not been run there), and **whether DevDocs ships a
@@ -217,7 +221,7 @@ network-blocked here). Recommended next order:
 
 1. **Docs pipeline go-live** — the **Next steps** above: bucket, catalog URL, first
    verified scrape. Then finish the real-docset breadth sweep against real output.
-2. **CI** — in place (`test.yml`); add branch protection so it gates merges.
+2. **CI** — in place (`ci.yml`, `deploy.yml`); add branch protection so it gates merges.
 3. **Failure UX (done, first cut) + a11y (done, first cut)** — the difference
    between "demo" and "product". Failure UX has first-class degraded/fatal/quota/
    corrupt states (`failures.mjs`); accessibility now has combobox/listbox search,

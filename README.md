@@ -89,10 +89,37 @@ pnpm run test:e2e             # builds the fixtures first, then runs every spec
 pnpm run pipeline:build -- --devdocs <devdocs checkout> --dry-run --only click
 ```
 
-> The catalog URL is `DEFAULT_CATALOG_URL` in `web/config.mjs`, which stays empty
-> until the R2 bucket exists. To try a catalog now, set
-> `localStorage['zeal-catalog-url']` to a `catalog.json` URL. Importing from disk
-> needs no network or catalog at all.
+> The catalog URL is `DEFAULT_CATALOG_URL` in `web/config.mjs`. It stays empty in
+> the source; the deploy fills it in from the `CATALOG_URL` variable (below). To try
+> a catalog locally, set `localStorage['zeal-catalog-url']` to a `catalog.json` URL.
+> Importing from disk needs no network or catalog at all.
+
+## CI and deployment
+
+- **`ci.yml`** runs the unit tests, builds the site, checks the Wrangler config
+  (`wrangler deploy --dry-run`) and runs the e2e suite, on every pull request.
+- **`deploy.yml`** runs on every push to main: it calls `ci.yml`, then deploys the app
+  to Cloudflare Workers as static assets (`wrangler.jsonc`) from the **`release`**
+  environment, which only main can deploy to.
+- **`docsets.yml`** (weekly, or by hand) builds the docs and publishes them to R2, also
+  from `release` (see [`pipeline/README.md`](./pipeline/README.md)).
+- **`zizmor.yml`** audits the workflows when they change.
+
+`pnpm run build:site` writes the deployable site to `dist/site`: the tracked files
+under `web/` without tests or notes, a `_redirects` rule that serves `index.html` at
+`/`, and `CATALOG_URL` (when set) written into the copy's `config.mjs`. Cloudflare's
+HTML handling is off in `wrangler.jsonc`: its default redirects `/index.html` to `/`,
+and the installed app starts at `./index.html`, so offline launches would fail.
+
+The `release` environment needs:
+
+| Name | Kind | Used by |
+| --- | --- | --- |
+| `CLOUDFLARE_API_TOKEN` | secret | deploy (an account token with *Edit Cloudflare Workers*) |
+| `CLOUDFLARE_ACCOUNT_ID` | secret | deploy |
+| `CATALOG_URL` | variable | deploy (the public `catalog.json` URL; blank deploys with no catalog) |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | secrets | docsets |
+| `R2_ARCHIVE_BUCKET` | secret, optional | docsets |
 
 ## Foundations (what the spike proved, now the base)
 

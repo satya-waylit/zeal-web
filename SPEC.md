@@ -277,7 +277,8 @@ installed either way is the same single file on disk.
 
 ### 9.1 Versioned catalog
 `web/catalog.mjs` fetches `catalog.json` from `catalogUrl()` (`web/config.mjs`:
-`DEFAULT_CATALOG_URL`, which is `''` until the R2 bucket's public URL is set, overridden
+`DEFAULT_CATALOG_URL`, which is `''` in the source and filled in at deploy from the
+`release` environment's `CATALOG_URL` variable, overridden
 by `localStorage['zeal-catalog-url']`). The catalog dialog (the existing 560px dialog)
 shows **one row per doc with one chip per version**. A chip enables a version
 (downloads one `.docdb`, verified against the catalog), disables it, or shows
@@ -425,7 +426,7 @@ Build (landed):
   and a storage check; multi-version search with `<name> <version>` labels and a
   `.ver` badge; and the `pipeline/` build (recipes, version rules, catalog model,
   DevDocs→docdb, R2 upload, `build.mjs`) with two workflows, `test.yml` (unit + e2e on
-  PRs and main) and `docsets.yml` (weekly scrape + upload). The catalog fixtures are
+  PRs and main; now `ci.yml`, run on main by `deploy.yml`) and `docsets.yml` (weekly scrape + upload). The catalog fixtures are
   generated at pretest; the package manager is pnpm. **Risks carried:** DevDocs scrapers
   read live sites, so a redesign or outage breaks that doc until fixed; DevDocs is a
   moving upstream (pinning trades scraper fixes for stability); docdb files are larger
@@ -439,8 +440,8 @@ Next — **product, not architecture** (full plan in [ROADMAP.md](./ROADMAP.md))
   (M9); run the rest of the top docsets through and fix the long tail (50k+
   symbols → revisit perf + OPFS quota); pick the theme-bridge policy for arbitrary
   docset CSS (§14).
-- **Point the app at the real catalog** — create the R2 bucket, set
-  `DEFAULT_CATALOG_URL`, and verify the first CI scrape (see ROADMAP).
+- **Point the app at the real catalog** — create the R2 bucket, set the `release`
+  environment's secrets and `CATALOG_URL`, and verify the first CI scrape (see ROADMAP).
 - **Accessibility — verify with real AT** — the ARIA wiring + AA contrast landed
   (M11); what remains is confirming the lived screen-reader experience (NVDA/
   VoiceOver) and the mid-session recovery prompts shared with the failure-UX work.
@@ -486,7 +487,8 @@ Next — **product, not architecture** (full plan in [ROADMAP.md](./ROADMAP.md))
 | `pipeline/docs.json` · `versions.mjs` · `catalog.mjs` | Recipes; series/keep rules; catalog model. |
 | `pipeline/devdocs-to-docdb.mjs` · `build.mjs` · `r2.mjs` | DevDocs output → docdb; the CLI; R2 upload. |
 | `pipeline/overlay/**` · `pipeline/test/**` | Our overlay scrapers (new files, not DevDocs code); pipeline unit tests. |
-| `.github/workflows/test.yml` · `docsets.yml` | CI: unit + e2e; weekly scrape + upload. |
+| `.github/workflows/ci.yml` · `deploy.yml` · `docsets.yml` | CI: unit + e2e; deploy to Workers on main; weekly scrape + upload. |
+| `deploy/build-site.mjs` · `wrangler.jsonc` | The deployable site (`dist/site`) and its Workers static-assets config. |
 | **Perf (M6)** | |
 | `web/search.mjs` | LIKE-subsequence pre-filter (wired into `registry.mjs`). |
 | `bench.mjs` · `web/PERF.md` | 50k benchmark; native-build notes. |
