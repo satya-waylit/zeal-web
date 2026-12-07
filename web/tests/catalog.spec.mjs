@@ -489,6 +489,42 @@ test('Remove is locked while that version is updating; the update lands cleanly'
     await expect(page.locator('#docsetList .rail-item .label')).toHaveText(['Click 8']);
 });
 
+test('a version removed while its row update is still running is not reinstalled', async ({ page }) => {
+    await bootApp(page);
+    await useCatalog(page, 'catalog.json');
+    await openDialog(page);
+    for (const id of ['click@8', 'click@7']) {
+        await chip(page, id).click();
+        await expect(chip(page, id)).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    }
+    await closeDialog(page);
+
+    // Hold the first update (8.1.8) so the row's batch is mid-way when 7 is removed.
+    let release;
+    const held = new Promise((r) => { release = r; });
+    let requested = false;
+    const downloads7 = [];
+    await page.route('**/catalog/docs/click/8/*8.1.8*.docdb', async (route) => { requested = true; await held; await route.continue(); });
+    page.on('request', (req) => { if (/\/catalog\/docs\/click\/7\//.test(req.url())) downloads7.push(req.url()); });
+
+    await useCatalog(page, 'catalog-update-both.json');
+    await openDialog(page);
+    await expect(chip(page, 'click@7')).toHaveAttribute('data-state', 'update');
+    await row(page, 'click').locator('[data-act="update-doc"]').click();
+    await expect.poll(() => requested).toBe(true);
+
+    const remove7 = page.locator('#catalog [data-act="remove"][data-id="click@7"]');
+    await remove7.click();                         // arms
+    await remove7.click();                         // confirms
+    await expect(page.locator('#toast')).toContainText('Removed Click 7.', { timeout: 15_000 });
+
+    release();
+    await expect(chip(page, 'click@8')).toHaveAttribute('data-state', 'on', { timeout: 15_000 });
+    await expect(chip(page, 'click@7')).toHaveAttribute('data-state', 'off');
+    expect(downloads7).toEqual([]);
+    expect((await manifest(page)).map((m) => `${m.id} ${m.release}`)).toEqual(['click@8 8.1.8']);
+});
+
 test('an update whose search index is missing is refused before it replaces the install', async ({ page }) => {
     await bootApp(page);
     await useCatalog(page, 'catalog.json');

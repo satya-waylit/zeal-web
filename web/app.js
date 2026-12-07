@@ -954,14 +954,22 @@ async function onChip(id) {
 }
 
 // The row's "Update" button updates every version in that row that has one,
-// one after another.
+// one after another. Each queued version is re-checked against what's installed
+// right before its turn: one removed (or already updated) while an earlier
+// download ran is skipped, not reinstalled from the click-time snapshot.
 const updatingDocs = new Set();
 async function onUpdateDoc(doc) {
     const row = cat.rows.find((r) => r.doc === doc);
     if (!row || updatingDocs.has(doc)) return;
     updatingDocs.add(doc);
     try {
-        for (const chip of row.chips.filter((c) => c.state === 'update')) await installVersion(row, chip);
+        const queued = row.chips.filter((c) => c.state === 'update').map((c) => c.id);
+        for (const id of queued) {
+            if (!cat.data || cat.busy.has(id)) continue;
+            const now = catalogRows(cat.data, registry.docsets.map((d) => d.meta)).find((r) => r.doc === doc);
+            const chip = now?.chips.find((c) => c.id === id);
+            if (chip?.state === 'update') await installVersion(now, chip);
+        }
     } finally { updatingDocs.delete(doc); }
 }
 

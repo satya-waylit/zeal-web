@@ -9,6 +9,7 @@
 //   catalog.json          click 8 (release 8.1.7) + click 7, plus a click 9
 //                         entry in a docdb format this app can't read
 //   catalog-update.json   the same, but click 8 is a newer release (8.1.8)
+//   catalog-update-both.json  click 8 at 8.1.8 and click 7 at 7.1.3: two updates
 //   catalog-badsha.json   click 8 points at the 8.1.7 file with a wrong sha256
 //   catalog-badcolor.json click with a colour that tries to break out of a
 //                         style attribute
@@ -73,6 +74,7 @@ async function build(version, release, extraEntries = []) {
 const v8 = await build('8', '8.1.7');
 const v8new = await build('8', '8.1.8', [{ name: 'click.group', path: 'api#click.group', type: 'Commands' }]);
 const v7 = await build('7', '7.1.2');
+const v7new = await build('7', '7.1.3');
 const v9future = {
     id: 'click@9', version: '9', release: '9.0.0', url: 'docs/click/9/click@9-9.0.0-f99.docdb',
     size: v8.size, sha256: '0'.repeat(64), published: '2026-12-01T00:00:00.000Z', docdbFormat: DOCDB_FORMAT + 98,
@@ -98,6 +100,7 @@ const write = (name, versions, row = ROW) => writeFileSync(join(out, name), JSON
 }, null, 2));
 write('catalog.json', [v9future, v8, v7]);
 write('catalog-update.json', [v9future, v8new, v7]);
+write('catalog-update-both.json', [v8new, v7new]);
 write('catalog-badsha.json', [{ ...v8, sha256: 'f'.repeat(64) }, v7]);
 write('catalog-badindex.json', [v8noindex, v7]);
 write('catalog-badcolor.json', [v8, v7], { ...ROW, color: 'red" onfocus="window.__pwned=1" x="' });
