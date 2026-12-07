@@ -19,6 +19,19 @@ Against a real DevDocs checkout (needs Ruby and its bundle installed there):
 
 Drop `--dry-run` to upload to R2.
 
+## Pinned dependencies
+
+CI runs DevDocs' scrapers (and the Go prepare step's `godoc`) in the step that holds the R2
+write keys, so nothing it executes floats:
+
+- Every action in `.github/workflows/` is pinned to a commit SHA, with the version in a comment.
+- The DevDocs checkout in `docsets.yml` is pinned to a commit on its `main`. New doc releases
+  arrive through DevDocs' scrapers, so they reach the catalog only after that pin moves.
+- `godoc` in `prepare/go.sh` is pinned to a `golang.org/x/tools` release.
+
+Renovate (`renovate.json`) proposes updates for all three weekly; merge the DevDocs bump to
+pick up new doc versions. The `zizmor` workflow audits `.github/` on every change to it.
+
 ## R2 environment
 
 `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (public bucket),

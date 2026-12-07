@@ -59,7 +59,7 @@ go install "golang.org/dl/$NAME@latest"
 "$GOBIN_DIR/$NAME" download
 GOROOT_REL="$("$GOBIN_DIR/$NAME" env GOROOT)"
 [[ -d $GOROOT_REL/src ]] || { echo "go.sh: $NAME has no GOROOT/src at $GOROOT_REL" >&2; exit 1; }
-go install golang.org/x/tools/cmd/godoc@latest
+go install golang.org/x/tools/cmd/godoc@v0.53.0 # bumped by Renovate (renovate.json)
 GODOC="$GOBIN_DIR/godoc"
 
 # Always start fresh: a godoc left on the port may serve another GOROOT. Only

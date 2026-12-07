@@ -17,6 +17,7 @@ jobs:
   # `secrets` can't be read in a job-level `if`, so this job checks them through env and
   # exposes the answer as an output. Until the R2 secrets exist, build is skipped (not failed).
   check:
+    name: check R2 secrets
     runs-on: ubuntu-latest
     outputs:
       configured: ${{ steps.r2.outputs.configured }}
@@ -36,22 +37,28 @@ jobs:
           fi
   build:
     needs: check
+    name: build and publish
     if: needs.check.outputs.configured == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # DevDocs' scrapers run in the step that holds the R2 write keys, so it is pinned to a
+      # reviewed commit. Renovate proposes the newest main commit weekly (renovate.json).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: freeCodeCamp/devdocs
-          ref: main
+          ref: e33afec6f2e68eb8af5533f2df2c7b2a308ee650 # main
           path: devdocs
-      - uses: ruby/setup-ruby@v1
+          persist-credentials: false
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
         with:
           working-directory: devdocs
           bundler-cache: true
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
