@@ -18,7 +18,8 @@
     "eol": null,
     "color": "#0c4b33",
     "icon": "Cf",
-    "overlay": true
+    "overlay": true,
+    "inventory": "https://django-crispy-forms.readthedocs.io/en/{release}/objects.inv"
   },
   {
     "doc": "celery",

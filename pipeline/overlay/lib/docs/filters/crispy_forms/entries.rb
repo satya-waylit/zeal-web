@@ -1,8 +1,8 @@
 # Copyright (c) 2026 Waylit
 # SPDX-License-Identifier: MIT
 #
-# Entries filter for django-crispy-forms: groups pages by their top-level
-# section, with the page title as the entry name.
+# Entries filter for django-crispy-forms: one Guide entry per page, named by
+# its heading. API objects are indexed from objects.inv by the pipeline.
 
 module Docs
   class CrispyForms
@@ -17,8 +17,7 @@ module Docs
       end
 
       def get_type
-        section = slug.split('/').first
-        section.tr('_', ' ').capitalize
+        'Guide'
       end
     end
   end

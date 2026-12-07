@@ -11,7 +11,10 @@ import { cp, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run, runPrepare, defaultRunScraper, findOutputDir } from '../build.mjs';
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import { run, runPrepare, defaultRunScraper, findOutputDir, inventoryMatches } from '../build.mjs';
+import { openDocDb } from '../../web/docdb.mjs';
+import { makeInventory } from './fixtures/make-inventory.mjs';
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.error('  ✗', m); } };
@@ -224,6 +227,40 @@ ok(r.results[0].action === 'new' && logs.some((l) => /R2_ARCHIVE_BUCKET/.test(l)
     const got = await defaultRunScraper(rc, c, { exec: async () => { await writeOut(c, 'click~new'); return 'done'; } });
     ok(basename(got) === 'click~new', 'fresh output accepted');
   } finally { if (prev !== undefined) process.env.ZEAL_FAKE_SCRAPER = prev; }
+}
+
+// 13. Sphinx inventory: fetched for the scraped release, merged into the docdb, version-checked
+{
+  const sqlite3 = await sqlite3InitModule();
+  const invRecipe = recipe('click', { inventory: 'https://docs.example/en/{release}/objects.inv' });
+  const invBytes = (version) => makeInventory(['click.Option py:class 1 guide/options.html#$ -'], { version });
+  const urls = [];
+  const fetchInventory = async (u) => { urls.push(u); return invBytes('8.1.7'); };
+  const st = mem(); const ar = mem();
+  r = await run({ ...base, archiveStore: ar, store: st, fetchInventory, recipes: [invRecipe], runScraper: scraperFor() });
+  ok(r.results[0].action === 'new' && urls.join() === 'https://docs.example/en/8.1.7/objects.inv', `inventory URL uses the release (${urls})`);
+  const ent = (await st.getJson('catalog.json')).docs[0].versions[0];
+  const d = openDocDb(sqlite3, new Uint8Array(st.m.get(ent.url).bytes));
+  const names = []; d.db.exec({ sql: 'SELECT name FROM searchIndex', rowMode: 'array', callback: (row) => names.push(row[0]) });
+  ok(names.includes('click.Option') && d.meta.inventory === 'objects.inv 8.1.7', 'inventory entries are in the published docdb');
+  d.close();
+  const tarList = execFileSync('tar', ['-tzf', '-'], { input: ar.m.get('archive/click/8/8.1.7.tar.gz').bytes, encoding: 'utf8' });
+  ok(tarList.split('\n').includes('./objects.inv'), 'objects.inv is archived with the scraper output');
+
+  urls.length = 0;
+  r = await run({ ...base, archiveStore: ar, store: st, fetchInventory, recipes: [invRecipe], runScraper: scraperFor() });
+  ok(r.results[0].action === 'skip' && urls.length === 0, 'unchanged release skips without fetching the inventory');
+
+  r = await run({ ...base, store: mem(), fetchInventory: async () => invBytes('9.0'), recipes: [invRecipe], runScraper: scraperFor() });
+  ok(r.results[0].error && /9\.0/.test(r.results[0].error) && /8\.1\.7/.test(r.results[0].error), `inventory for another version fails the doc (${r.results[0].error})`);
+  r = await run({ ...base, store: mem(), fetchInventory: async () => { throw new Error('HTTP 404'); }, recipes: [invRecipe], runScraper: scraperFor() });
+  ok(r.results[0].error && /404/.test(r.results[0].error), 'inventory fetch failure fails the doc');
+  urls.length = 0;
+  r = await run({ ...base, store: mem(), fetchInventory, recipes: [recipe('click')], runScraper: scraperFor() });
+  ok(r.results[0].action === 'new' && urls.length === 0, 'recipes without an inventory never fetch one');
+
+  ok(inventoryMatches('2.4', '2.4') && inventoryMatches('2.4', '2.4.1') && inventoryMatches('2.4.1', '2.4') && inventoryMatches('', '2.4'), 'inventoryMatches accepts equal, prefix and blank');
+  ok(!inventoryMatches('2.5', '2.4') && !inventoryMatches('2.40', '2.4') && !inventoryMatches('latest', '2.4'), 'inventoryMatches rejects other versions');
 }
 
 console.log(`${pass} passed, ${fail} failed`);

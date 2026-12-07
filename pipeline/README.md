@@ -139,3 +139,24 @@ instead.
 `overlay/` holds our own DevDocs scrapers (e.g. `crispy_forms`), copied into the checkout
 for recipes with `"overlay": true`. They are written against DevDocs' public scraper API
 and have not been run against the live site from the authoring machine.
+
+## Symbol index from Sphinx `objects.inv`
+
+DevDocs indexes pages by their headings. For a Sphinx doc we scrape ourselves, that means one
+entry per page. A recipe can set `"inventory"` to the site's `objects.inv` URL, with
+`{release}` standing for the scraped release, as `crispy_forms` does:
+
+    "inventory": "https://django-crispy-forms.readthedocs.io/en/{release}/objects.inv"
+
+After the scrape, the build fetches the inventory into the scraper output (so it is archived
+with it). The converter then adds every searchable object to the index: modules, classes,
+functions, methods, attributes, data, and Django's `std:setting`, `std:templatetag` and
+`std:templatefilter`. Each object points at its anchor on the scraped page, or at the page
+itself if DevDocs' cleanup dropped the anchor. Objects on pages that weren't scraped are
+skipped. Pages, labels and glossary terms stay with DevDocs' own page entries, and DevDocs'
+entry wins when both name the same object at the same place.
+
+The doc fails, and nothing is published, if the inventory can't be fetched or if its
+`# Version:` doesn't match the release (equal, or one a dotted prefix of the other).
+Adding `inventory` to a recipe whose version is already published takes effect at its next
+release, because an unchanged release is skipped.

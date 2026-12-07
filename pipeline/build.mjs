@@ -16,6 +16,7 @@ import { devdocsToDocDb } from './devdocs-to-docdb.mjs';
 import { seriesOf, planAction, prune, supportedSeries } from './versions.mjs';
 import { emptyCatalog, upsertVersion, removeVersion } from './catalog.mjs';
 import { DOCDB_FORMAT } from '../web/docdb.mjs';
+import { parseInventory } from './sphinx-inventory.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const IMMUTABLE = 'public, max-age=31536000, immutable';
@@ -118,6 +119,33 @@ async function fsStore(outDir) {
   };
 }
 
+async function fetchInventoryDefault(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`objects.inv ${url}: HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** True when an inventory's `# Version:` fits the scraped release: equal, one a dotted prefix of the other, or blank. */
+export function inventoryMatches(invVersion, release) {
+  if (!invVersion) return true;
+  const a = String(invVersion), b = String(release);
+  return a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+}
+
+/**
+ * Fetch the recipe's Sphinx inventory (`{release}` in its URL is the scraped release) into the
+ * scraper output dir, where the converter picks it up and the archive keeps it. A fetch failure or
+ * an inventory for another version fails the doc rather than publishing a page-only index.
+ */
+async function addInventory(dir, recipe, release, o) {
+  const url = recipe.inventory.replaceAll('{release}', release);
+  const bytes = await o.fetchInventory(url);
+  const { version, items } = parseInventory(bytes);
+  if (!inventoryMatches(version, release)) throw new Error(`objects.inv at ${url} is for version ${version}, not ${release}`);
+  await writeFile(join(dir, 'objects.inv'), bytes);
+  o.log(`  ${recipe.doc}: objects.inv ${version || '(no version)'}, ${items.length} objects`);
+}
+
 async function fetchEolDefault(slug) {
   const res = await fetch(`https://endoflife.date/api/${slug}.json`);
   if (!res.ok) throw new Error(`endoflife.date ${slug}: HTTP ${res.status}`);
@@ -163,6 +191,7 @@ async function buildFrom(dir, recipe, o, state) {
   const action = planAction(published, { version, release, docdbFormat: o.docdbFormat });
 
   if (action !== 'skip') {
+    if (recipe.inventory) await addInventory(dir, recipe, release, o);
     const { bytes } = await devdocsToDocDb(state.sqlite3, dir, {
       doc: recipe.doc, version, color: recipe.color, icon: recipe.icon, devdocsCommit: commit,
     });
@@ -199,6 +228,7 @@ export async function run(opts = {}) {
   const o = {
     devdocs: opts.devdocs, only: opts.only, now: opts.now ?? new Date(), log: opts.log ?? console.log,
     runScraper: opts.runScraper ?? defaultRunScraper, fetchEol: opts.fetchEol ?? fetchEolDefault,
+    fetchInventory: opts.fetchInventory ?? fetchInventoryDefault,
     store: opts.store, archiveStore: opts.archiveStore ?? null, docdbFormat: opts.docdbFormat ?? DOCDB_FORMAT,
     cleanup: opts.cleanup ?? cleanupTemp,
   };

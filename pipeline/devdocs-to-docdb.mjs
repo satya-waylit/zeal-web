@@ -4,10 +4,12 @@
 // Convert a DevDocs scraper output directory (meta.json, index.json, db.json)
 // into a single-file docdb. Pages become complete HTML documents that link a
 // relative `_zeal/doc.css`; DevDocs' own `._attribution` block stays in the page.
+// An optional Sphinx `objects.inv` in the same directory adds its API objects to the index.
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { buildDocDb } from '../web/docdb.mjs';
+import { parseInventory, inventoryEntries } from './sphinx-inventory.mjs';
 
 const DOC_CSS_PATH = '_zeal/doc.css';
 const enc = (s) => new TextEncoder().encode(s);
@@ -60,6 +62,21 @@ export async function devdocsToDocDb(sqlite3, dir, { doc, version, color, icon, 
         const p = h < 0 ? e.path : e.path.slice(0, h);
         return { name: e.name, type: e.type, path: `${p}.html`, fragment: h < 0 ? null : e.path.slice(h + 1) };
     });
+    let inventory;
+    const invBytes = await readFile(`${dir}/objects.inv`).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+    if (invBytes) {
+        const inv = parseInventory(invBytes);
+        const seen = new Set(entries.map((e) => `${e.name}\0${e.path}\0${e.fragment}`));
+        for (const e of inventoryEntries(inv.items, new Map(Object.entries(db)))) {
+            const row = { ...e, path: `${e.path}.html` };
+            const key = `${row.name}\0${row.path}\0${row.fragment}`;
+            // Same object at the same place: DevDocs' entry (and its type) wins.
+            if (seen.has(key) || seen.has(`${row.name}\0${row.path}\0null`)) continue;
+            seen.add(key);
+            entries.push(row);
+        }
+        inventory = `objects.inv ${inv.version}`;
+    }
 
     const firstAttr = Object.values(db).map((h) => /class="_attribution-p">([\s\S]*?)<\/p>/.exec(h)?.[1]).find(Boolean);
     const meta = {
@@ -67,7 +84,7 @@ export async function devdocsToDocDb(sqlite3, dir, { doc, version, color, icon, 
         release: dm.release, color, icon, documents: '',
         links: dm.links ? JSON.stringify(dm.links) : undefined,
         attribution: firstAttr ? firstAttr.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&copy;/g, '©').trim() : undefined,
-        devdocs_commit: devdocsCommit, built_at: new Date().toISOString(),
+        inventory, devdocs_commit: devdocsCommit, built_at: new Date().toISOString(),
     };
     for (const k of Object.keys(meta)) if (meta[k] == null) delete meta[k];
     return { bytes: await buildDocDb(sqlite3, { meta, entries, files }), meta };
