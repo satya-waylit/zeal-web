@@ -14,7 +14,9 @@ concurrency:
 jobs:
   ci:
     name: ci
-    uses: $/.github/workflows/ci.yml
+    # A reusable workflow called by local path runs at this run's commit, not from the
+    # workspace, so the self-repository form buys nothing; `./` also passes actionlint.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
   app:
     name: deploy app
     needs: ci

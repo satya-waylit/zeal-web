@@ -49,7 +49,8 @@ const CATALOG_LINE = /^export const DEFAULT_CATALOG_URL = '';$/m;
 // config.mjs source with the catalog URL filled in.
 export function withCatalogUrl(source, url) {
     if (!CATALOG_LINE.test(source)) throw new Error("config.mjs has no `export const DEFAULT_CATALOG_URL = '';` line");
-    return source.replace(CATALOG_LINE, `export const DEFAULT_CATALOG_URL = ${JSON.stringify(url)};`);
+    // A function replacement, so `$&` and friends in the URL stay literal.
+    return source.replace(CATALOG_LINE, () => `export const DEFAULT_CATALOG_URL = ${JSON.stringify(url)};`);
 }
 
 export function buildSite({ out, catalogUrl = '', root = ROOT } = {}) {

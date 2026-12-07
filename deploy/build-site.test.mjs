@@ -39,6 +39,10 @@ test('withCatalogUrl fills the default and refuses an unexpected config', () => 
         withCatalogUrl(src, 'https://a.example/catalog.json'),
         '// x\nexport const DEFAULT_CATALOG_URL = "https://a.example/catalog.json";\nexport function f() {}\n',
     );
+    assert.match(
+        withCatalogUrl(src, 'https://a.example/catalog.json?k=$&$1'),
+        /DEFAULT_CATALOG_URL = "https:\/\/a\.example\/catalog\.json\?k=\$&\$1";/,
+    );
     assert.throws(() => withCatalogUrl("export const DEFAULT_CATALOG_URL = 'x';", 'https://a.example/'), /no `export const/);
 });
 
