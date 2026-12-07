@@ -18,7 +18,7 @@ jobs:
   # exposes the answer as an output. Until the R2 secrets exist, build is skipped (not failed).
   check:
     name: check R2 secrets
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       configured: ${{ steps.r2.outputs.configured }}
     steps:
@@ -39,7 +39,7 @@ jobs:
     needs: check
     name: build and publish
     if: needs.check.outputs.configured == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
