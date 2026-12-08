@@ -5,8 +5,8 @@
 
 The path from "the architecture is proven" to "a stranger installs it and uses it
 for a week." The architecture is done (search core, UI, registry, offline PWA,
-acquisition, lifecycle, Electron scaffold — see [SPEC.md](./SPEC.md) §11 for the
-M0–M7 build log). What remains is **product**, not architecture: real-world
+acquisition, lifecycle, the DevDocs build pipeline and versioned catalog — see
+[SPEC.md](./SPEC.md) §11 for the M0–M13 build log). What remains is **product**, not architecture: real-world
 breadth, the quality engineering around the code, and the decisions a spec focused
 on de-risking deliberately skipped.
 
@@ -19,32 +19,28 @@ Status: ✅ done · 🟡 in progress · ⬜ not started.
 
 ## P0 — the gates to calling it a product
 
-### ✅ Acquisition: in-app download + catalog
+### ✅ Acquisition: versioned catalog + local import
 *Was the headline gap: the app could only import a `.docset` you already had on
-disk.* Now there is a feed-download path and an in-app catalog.
-- ✅ `web/feeds.mjs` — Dash XML + JSON feed parsing, archive download, **`.tgz`
-  extraction in the browser** (gunzip via `DecompressionStream` + a ustar/GNU/pax
-  tar parser), feeding the **same** import pipeline as FS-import.
-- ✅ CORS handled via a user-configurable proxy (PWA) / direct fetch (Electron),
-  stored per-origin and editable in the catalog dialog.
-- ✅ Catalog UI: browse `web/catalog.json`, install, add-by-feed-URL, per-docset
-  state, storage usage. Starter catalog of real Dash feeds.
-- ✅ **Tarix partial-extract** (`web/tarix.mjs`, implements the tarix archive
-  format): a `tarix`-flagged feed retains the compressed
-  `.tgz` + its index and serves documents on demand (no Documents/ explosion in
-  OPFS); verify-or-full-extract fallback. Covered by `web/tarix.test.mjs` (8 unit) +
-  `web/tests/tarix.spec.mjs` (2 e2e).
-- ✅ Tests: `web/feeds.test.mjs` (37 unit, incl. a real tar.gz round-trip through
-  `collectFromFiles` + tarix index helpers) + `web/tests/catalog.spec.mjs` (3 e2e,
-  network stubbed).
+disk.* The third-party feed download path that first closed it (and the desktop
+shell built around it) was replaced in M13 (SPEC §9, §11).
+- ✅ **Pipeline** (`pipeline/`): DevDocs scrapers (plus our overlay scrapers) run in
+  CI weekly, repack each doc version into one SQLite docdb, and publish docs +
+  `catalog.json` to Cloudflare R2. Version rules keep the newest 3 plus versions
+  still supported.
+- ✅ **Catalog UI**: one row per doc, a chip per version, update-available state,
+  visible sizes, a storage check before download, an "Installed" section.
+- ✅ **Local import** of a `.docset` folder or `.zip` (Dash and ZDash) converted to
+  the same docdb.
+- ✅ Search over every enabled version; `<name> <version>` labels and a version
+  badge. The app starts empty; a one-time notice covers cleared legacy installs.
+- ✅ Tests: `docdb`, `catalog`, `docset-convert` and `pipeline/test/*` unit suites;
+  `catalog.spec`, `legacy.spec`, `import.spec` e2e.
+- ⬜ Not live yet: see **Next steps** below (R2 bucket, catalog URL, first scrape).
 
-### ✅ Docset lifecycle: update + remove
-*Was install-only — a leak, not a lifecycle.*
-- ✅ `opfs.removeDocset` / `opfs.removePath` — delete the id-keyed OPFS subtree +
-  rewrite the manifest. `registry.removeDocset` — drop from the live set, purge
-  path keys, close the SQLite connection.
-- ✅ Update = re-download from the stored `feed_url`, re-import in place (same id).
-- ✅ UI: two-click-confirm Remove + Update in the manage dialog; live, no reload.
+### ✅ Docset lifecycle: enable, update, remove
+- ✅ Enable/disable a version from its chip; update is opt-in ("update available"
+  keeps the installed copy working until the user updates); remove deletes the
+  version's OPFS file and closes its connection. Live, no reload.
 
 ### 🟡 Real-docset breadth
 *The whole app had only ever run against bundles we generate ourselves.* It now
@@ -65,10 +61,10 @@ docsets.
     `data-path`) and scrolls to apple_ref fragment anchors.
   - Confirmed the existing **WAL-mode `.dsidx`** normalization and **ZDash**
     detection (a pre-existing `searchIndex` *view*) already handled this docset.
-- ⬜ Breadth sweep: install the rest of the top real docsets (Python, MDN/
-  JavaScript, Go, Rust, PostgreSQL, …) and fix the long tail — 50k+ symbols,
-  in-page JS that matters, exotic asset layouts. *(Blocked here on network egress
-  to the feed/archive hosts; Django was the available specimen.)*
+- 🟡 Breadth sweep: the recipes cover htmx, django-crispy-forms, celery, click,
+  python, django, javascript, bash, lua, redis, go, rust and postgresql. What
+  remains is running them through the first real CI scrape and fixing the long tail
+  — 50k+ symbols, in-page JS that matters, exotic asset layouts.
 - ⬜ Decide the theme-bridge policy for arbitrary docset CSS (SPEC §14): real
   docsets currently render in their own (light) styling while the chrome themes —
   theme the chrome only vs. per-docset light/dark handling.
@@ -78,9 +74,12 @@ docsets.
 
 ## P1 — table stakes
 
-### ⬜ CI
-- ⬜ GitHub Actions: run `test:unit` + `test:e2e` (Playwright) on every push/PR.
-- ⬜ Cache the Playwright browser; gate merges on green.
+### 🟡 CI
+- ✅ `.github/workflows/ci.yml` runs `test:unit`, the site build and `test:e2e`
+  (Playwright) on PRs; `deploy.yml` runs it on each push to main, then deploys the app
+  to Cloudflare Workers from the `release` environment; `docsets.yml` runs the weekly
+  scrape + R2 upload from the same environment.
+- ⬜ Cache the Playwright browser; gate merges on green (branch protection).
 - ✅ Hardened the one timing-flaky e2e (`reader-theme` "re-themes live" raced the
   async `srcdoc` set — now polls for a settled srcdoc before toggling).
 
@@ -92,8 +91,8 @@ docsets.
   - **Unsupported browser** (no WebAssembly) → a full-pane fatal screen naming
     real browsers, instead of a crash inside `sqlite3InitModule`.
   - **OPFS unavailable / insecure context / SW registration failure** → a
-    persistent, dismissible **Limited-mode banner** (the app still runs read-only
-    against the built-in docsets via the dev-server fallback), with the reason
+    persistent, dismissible **Limited-mode banner** (the app still runs, empty and
+    read-only, via the dev-server fallback), with the reason
     distinguished (no-SW-API vs. failed-to-start vs. private storage vs. insecure
     origin). Covered by `failure-ux.spec.mjs` (3 e2e, SW removed via init script).
   - **Quota exceeded** mid-import / mid-install → an "Out of storage — remove a
@@ -144,27 +143,19 @@ release.*** The work, by bucket:
   - ✅ `registry.mjs` `FUZZY_SQL` + the ZDash `CREATE VIEW` — documented as
     reconstructed from the `searchIndex` / Apple Core-Data schema; all `docset.cpp`
     citations dropped.
-  - 🟡 `tarix.mjs` — **removed**. The tarix format's reference tool
-    ([fastcat/tarix](https://github.com/fastcat/tarix)) is **GPL-2.0**, so rather than
-    rely on a "reimplemented from the format" argument the encumbered reader was
-    deleted; a clean reimplementation (same `TarixArchive` / `openTarixIndex` /
-    `fileRange` API) is planned. The unencumbered plumbing (app.js read/install,
-    `opfs.importDocsetTarix`, `feeds.deriveTarixIndexUrl` / `extractTarixIndex`) and
-    the engine tests/fixture are left in place, importing `./tarix.mjs`, so the new
-    file slots straight in.
+  - ✅ The one GPL-2.0-adjacent reader (for the old archive format) was removed in
+    M13 with the feed path, so that question no longer applies.
 - **Bucket B — mirrors a data format, recited to the spec:**
-  - ✅ `feeds.mjs` + `electron/feeds.js` (Dash feed XML/JSON) and `search.mjs` —
-    comments/citations now reference the *format specs* + fzy, not `*.cpp:NNN`.
+  - ✅ `docset-convert.mjs` (Dash/ZDash import) and `search.mjs` — comments/citations
+    reference the *format specs* + fzy, not `*.cpp:NNN`.
 - **Bucket C — original code, headers swapped:**
-  - ✅ `opfs.mjs`, `docpack.mjs`, `failures.mjs`, `import.mjs`, `sw.js`, `app.js`,
-    `content.js`, `styles.css`, `index.html`, all tests, build/Electron scripts —
-    GPL header → MIT header asserting **Waylit** copyright (53 files swapped); the
-    `electron/package.json` `license` field is now `MIT` and root `package.json`
-    declares `"license": "MIT"`.
+  - ✅ `opfs.mjs`, `failures.mjs`, `import.mjs`, `sw.js`, `app.js`, `content.js`,
+    `styles.css`, `index.html`, all tests, build scripts — GPL header → MIT header
+    asserting **Waylit** copyright; root `package.json` declares `"license": "MIT"`.
 - **Finish:**
   - ✅ Top-level **MIT `LICENSE`** + **`THIRD-PARTY-NOTICES.md`** crediting fzy (MIT),
-    SQLite (public domain), `tar` (ISC), and noting Dash/`.docset` / feed / tarix
-    format interop. (No web fonts are shipped — platform-native stacks.)
+    SQLite (public domain), and noting DevDocs (MPL-2.0) as a build-time tool and
+    Dash `.docset` format interop. (No web fonts are shipped — platform-native stacks.)
   - ✅ Flipped the CLAUDE.md convention to the MIT header + "don't copy from `zeal/`";
     dropped the load-bearing `*.cpp:NNN` citations from code comments (now format/spec
     references). README reframed (fzy, not "ported from Zeal").
@@ -185,25 +176,42 @@ release.*** The work, by bucket:
 - ⬜ **OPFS under storage pressure** — eviction behavior on a large library;
   per-docset size accounting in the manage UI.
 - ⬜ **Browser support matrix** — declare + test the Chromium / Firefox / Safari
-  story (File System Access is Chromium-only; the webkitdirectory + zip + feed
-  paths cover the rest).
-- 🟡 **Electron completion** — ✅ the M7 scaffold now runs end-to-end (boots the
-  web core under `app://` with SW + OPFS live; opt-in `_electron` smoke test);
-  ✅ the native CORS-free feed download is wired into the catalog UI (no proxy) via
-  a `window.zealNative.fetchUrl` → main `net.fetch` bridge feeding the shared OPFS
-  install pipeline; ✅ fixed two scaffold bugs found by first run (`allowServiceWorkers`
-  privilege, `/docsets` seed-mount shadow); ✅ tarix partial-extract (now in the web
-  core, so it applies in Electron too — see Acquisition). ⬜ remaining: app icon,
-  packaging/signing/auto-update, and an optional serve-downloaded-docsets-from-disk
-  path (the `/zeal-download/` mount is reserved for it).
-- ⬜ **Feed catalog at scale** — pull the full Dash feed index rather than the
-  hand-curated `catalog.json`; search/filter within the catalog.
-- ⬜ **Distribution & ops** — hosting/deploy story, PWA self-update messaging,
+  story (File System Access is Chromium-only; the webkitdirectory + zip paths cover
+  the rest; the catalog path needs only `fetch`, OPFS and a Service Worker).
+- 🟡 **Distribution & ops** — hosting/deploy done (Cloudflare Workers static assets,
+  `deploy.yml`); PWA self-update messaging,
   optional error monitoring.
-- ⬜ **End-user docs** — install, supported browsers, adding docsets,
-  troubleshooting (distinct from the developer-facing README/SPEC).
+- 🟡 **End-user docs** — `docs/USER_GUIDE.md` covers the catalog and local import;
+  still to add: a supported-browsers table that matches the test matrix.
 
 ---
+
+## Next steps (docs pipeline follow-ups)
+
+1. ⬜ **Create the R2 bucket and set the catalog URL** — a public bucket for
+   `catalog.json` + `docs/`, an optional private bucket for archives, the repo
+   `release` environment's secrets and `CATALOG_URL` variable (README, "CI and
+   deployment"), and the bucket's CORS policy (`pipeline/README.md`). Until then the app
+   deploys with no catalog and only local import works, and the scheduled build fails
+   naming the missing secrets.
+2. ⬜ **Verify the first CI scrape** — run `docsets.yml` (manual dispatch, `only` one
+   doc first). Check in particular that the **`crispy_forms` overlay scraper** works
+   against the live site (it has not been run there), and **whether DevDocs ships a
+   `celery` scraper** (if not, Celery needs an overlay). Decide whether to pin the
+   DevDocs checkout instead of tracking `main`.
+3. ⬜ **Backfill supported versions later, if wanted** — the pipeline starts from
+   the latest and keeps the newest three plus anything still supported; older
+   supported releases (e.g. earlier Django LTS) can be added by hand when needed.
+4. ⬜ **A custom domain** for the bucket, so the catalog URL stays stable if the
+   storage host changes (the r2.dev URL is rate-limited and not meant for
+   production).
+5. ⬜ **Set verified `prepare` steps for python, bash, redis; verify go in CI** —
+   go now has a `prepare` that starts a local `godoc` on :6060 for DevDocs' Go
+   scraper (checked locally, unverified until the first CI run). python, bash and
+   redis most likely use a `FileScraper` reading `docs/<slug>` in the checkout, so
+   they fail until a recipe `prepare` command fetches those sources. Check each
+   scraper in DevDocs' `lib/docs/scrapers/` and set `prepare` in
+   `pipeline/docs.json` (`pipeline/README.md`, "Recipes that need local sources").
 
 ## Sequencing
 
@@ -211,10 +219,9 @@ The critical path is cleared (P0 acquisition + lifecycle), and real-docset bread
 is proven against a real docset (the machinery is built; the multi-docset sweep is
 network-blocked here). Recommended next order:
 
-1. **Real-docset breadth — finish the sweep** when feed/archive egress is available
-   (or by hand-dropping more docset zips): run the top docsets through and fix the
-   long tail (50k+ symbols, exotic layouts).
-2. **CI** — lock in everything above so it can't regress *(needs a repo first)*.
+1. **Docs pipeline go-live** — the **Next steps** above: bucket, catalog URL, first
+   verified scrape. Then finish the real-docset breadth sweep against real output.
+2. **CI** — in place (`ci.yml`, `deploy.yml`); add branch protection so it gates merges.
 3. **Failure UX (done, first cut) + a11y (done, first cut)** — the difference
    between "demo" and "product". Failure UX has first-class degraded/fatal/quota/
    corrupt states (`failures.mjs`); accessibility now has combobox/listbox search,
@@ -223,6 +230,6 @@ network-blocked here). Recommended next order:
    verification, and mid-session quota/SW-update recovery prompts.
 4. **Relicense to MIT** — the code work is **done** (fzy-sourced `fuzzy.mjs`,
    schema-reconstructed query/view, MIT headers + `LICENSE`/`THIRD-PARTY-NOTICES.md`);
-   the GPL-2.0-derived `tarix.mjs` was **removed** pending a clean reimplementation.
+   the old GPL-2.0-adjacent archive reader is gone with the feed path.
    Remaining: **lawyer sign-off** before any public ship, then branding.
-5. P2 as scale and the Electron audience demand.
+5. P2 as scale demands.

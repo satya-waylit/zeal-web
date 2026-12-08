@@ -9,16 +9,15 @@
 
 import sqlite3InitModule from './vendor/sqlite3.mjs';
 import { score, scoreFunction } from './fuzzy.mjs';
-import { renderWelcome } from './content.js';
-import { createRegistry, stripDashEntry } from './registry.mjs';
+import { renderWelcome, renderEmpty } from './content.js';
+import { createRegistry, splitPath, safeColor, validateDocDb } from './registry.mjs';
 import * as opfs from './opfs.mjs';
-import { openPack, PACK_RELPATH } from './docpack.mjs';
+import { docsetToDocDb } from './docset-convert.mjs';
+import { loadCatalog, catalogRows, downloadVersion } from './catalog.mjs';
+import { catalogUrl } from './config.mjs';
 import {
     supportsDirectoryPicker, collectFromPicker, collectFromInput, collectFromZip,
-    collectFromFiles,
 } from './import.mjs';
-import { downloadDocsetFiles, untarGz } from './feeds.mjs';
-import { TarixArchive, openTarixIndex } from './tarix.mjs';
 import {
     supportsWebAssembly, classifyBootError, degradedNotice, loadErrorNotice, importErrorMessage,
     isQuotaError,
@@ -78,66 +77,14 @@ let activeType = null;     // type string or null
 let lastQuery = '';
 let searchSource = 'global'; // 'global' = topbar (all docsets), 'scoped' = pane (activeDocset only)
 let opfsBackend = false;   // true when OPFS+SW serve docsets (FS-import requires it)
-let sqlite = null;         // the initialized sqlite-wasm module (set in main); the
-                           // packed-docset content provider opens packs with it.
+let sqlite = null;         // the initialized sqlite-wasm module (set in main); used
+                           // to convert imported bundles to docdb.
 const SUGGESTIONS = ['echo', 'string', 'expire', 'table', 'subscribe', 'trap'];
 
-// ── Packed-docset content provider (docpack.mjs) ───────────────────────────────
-// FS-imported docsets are stored as ONE SQLite blob store (Contents/Resources/
-// docs.sqlite) instead of thousands of OPFS files. The reader reads doc HTML/CSS
-// on the MAIN thread (openDoc fetches + inlines into a srcdoc frame), and the
-// main thread already has sqlite loaded — so packed docs are served straight from
-// the pack here, no Service Worker round-trip and no per-file OPFS walk. Each
-// docset's pack is opened once and cached (deserialize + prepared statements are
-// paid once, not per page view). Seeded/bundled docsets are not packed and keep
-// using the SW (fetchSw) path unchanged.
-const packCache = new Map();   // docsetId -> openPack handle
-
-async function getPack(ds) {
-    let pack = packCache.get(ds.id);
-    if (!pack) {
-        const bytes = await opfs.readBytes(`docsets/${ds.id}/${PACK_RELPATH}`);
-        pack = openPack(sqlite, bytes);
-        packCache.set(ds.id, pack);
-    }
-    return pack;
-}
-
-// Read a bundle-relative file from a packed docset as UTF-8 text (null if absent).
-async function readPackedText(ds, relPath) {
-    const bytes = (await getPack(ds)).read(relPath);
-    return bytes ? new TextDecoder().decode(bytes) : null;
-}
-
-// Tarix-backed docsets (via tarix.mjs): the
-// Documents/ tree was never extracted — it is served on demand straight from the
-// retained compressed archive. Each docset's TarixArchive is opened once (sqlite
-// index deserialize + an OPFS File handle for random access) and cached, mirroring
-// getPack. The archive file is read range-by-range (File.slice), so a big docset
-// never loads its whole archive into memory.
-const tarixCache = new Map();  // docsetId -> { archive, close }
-
-async function getTarix(ds) {
-    let t = tarixCache.get(ds.id);
-    if (!t) {
-        const indexBytes = await opfs.readBytes(`docsets/${ds.id}/${opfs.TARIX_INDEX}`);
-        const file = await opfs.getFile(`docsets/${ds.id}/${opfs.TARIX_ARCHIVE}`);
-        const index = openTarixIndex(sqlite, indexBytes);
-        const archive = new TarixArchive({ index, source: file });
-        t = { archive, close: index.close };
-        tarixCache.set(ds.id, t);
-    }
-    return t;
-}
-
-// The bundle-relative Documents/ path for a row (the rel half of pathToUrl, minus
-// any embedded #fragment) — what the pack is keyed by.
-function docRelPath(ds, path) {
-    const hash = path.indexOf('#');
-    const realPath = hash >= 0 ? path.slice(0, hash) : path;
-    // Drop Dash's <dash_entry_*> markers so the pack key is the real file path
-    // (matches registry.pathToUrl).
-    return `${ds.meta.documents}/${stripDashEntry(realPath)}`;
+// The docset-relative file path for a row (minus any #fragment) — the key its
+// page is stored under in the docdb.
+function docRelPath(path) {
+    return splitPath(path).file;
 }
 
 // ------------------------------ Search ------------------------------
@@ -147,7 +94,7 @@ function updatePanePlaceholder() {
     if (!el.q) return;
     if (activeDocset) {
         const ds = registry?.docsets.find((d) => d.id === activeDocset);
-        el.q.placeholder = ds ? `Search in ${ds.name}…` : 'Search in docset…';
+        el.q.placeholder = ds ? `Search in ${ds.label}…` : 'Search in docset…';
     } else {
         el.q.placeholder = 'Select a docset…';
     }
@@ -201,18 +148,23 @@ function renderResults({ search, ms, raw }) {
             `<span>${raw} hit${raw === 1 ? '' : 's'}${faceted ? ` · ${current.length} shown` : ''}</span>` +
             `<span class="ms">${ms.toFixed(ms < 10 ? 1 : 0)}ms</span>`;
     } else {
-        const scopeNote = scopedDs ? ` · ${esc(scopedDs.name)}` : '';
+        const scopeNote = scopedDs ? ` · ${esc(scopedDs.label)}` : '';
         el.meta.innerHTML = `<span>browsing ${current.length.toLocaleString()} symbol${current.length === 1 ? '' : 's'}${scopeNote}</span>`;
     }
 
+    // A version badge only when the user has more than one version of a doc
+    // installed — otherwise the version is noise.
+    const perDoc = new Map();
+    for (const d of registry.docsets) if (d.doc) perDoc.set(d.doc, (perDoc.get(d.doc) || 0) + 1);
     const frag = current.slice(0, 500).map((r, i) => {
         const ds = r.docset;
         const sg = sigil(r.type);
+        const ver = ds.version && perDoc.get(ds.doc) > 1 ? ` <span class="ver">${esc(ds.version)}</span>` : '';
         return `<li class="result" id="opt-${i}" role="option" data-i="${i}" style="--brand:${ds.color}">
             ${sg.html}
             <span class="meta">
                 <span class="name">${highlightName(r.name, lastQuery)}</span>
-                <span class="sub"><b>${esc(r.type)}</b> · ${esc(ds.name)}</span>
+                <span class="sub"><b>${esc(r.type)}</b> · ${esc(ds.name)}${ver}</span>
             </span>
             <span class="docdot" aria-hidden="true"></span>
         </li>`;
@@ -289,7 +241,7 @@ const fontScale = () => fontPercent() / 100;
 // (Sphinx, etc.) pull many relative assets: several stylesheets that @import more
 // CSS, CSS url() images/fonts, <img> sources, external <script>s. None of those
 // can load inside the frame. So we resolve every same-bundle subresource from the
-// docset store (pack or SW) at read time and INLINE it — the build-time approach
+// docset's docdb at read time and INLINE it — the build-time approach
 // make-bundles.mjs takes for our pages, generalized to arbitrary docsets. The
 // frame stays fully isolated (still no network, still opaque origin).
 
@@ -338,13 +290,9 @@ async function replaceAsync(str, re, fn) {
     return str.replace(re, () => vals[i++]);
 }
 
-// Read any bundle-relative file (Contents/Resources/Documents/...) from whichever
-// backend this docset uses — the pack blob store (main thread) or the SW/OPFS.
+// Read any docset file (page, stylesheet, image) out of the docset's docdb.
 async function readAssetBytes(ds, relPath) {
-    if (ds.meta.tarix) { return (await getTarix(ds)).archive.read(relPath); }
-    if (ds.meta.packed) { const b = (await getPack(ds)).read(relPath); return b || null; }
-    const r = await fetchSw(registry._resolveUrl(ds.id, relPath));
-    return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+    return ds.readFile(relPath);
 }
 async function readAssetText(ds, relPath) {
     const b = await readAssetBytes(ds, relPath);
@@ -439,8 +387,9 @@ function genericBridge(pageDir, fragment) {
       parent.postMessage({source:'zeal-frame',kind:'navigate',path:a.getAttribute('data-path')},'*');return;}
     var href=a.getAttribute('href');
     if(!href||href.charAt(0)==='#'||/^[a-z][a-z0-9+.-]*:/i.test(href)||href.indexOf('//')===0)return;
-    e.preventDefault(); var p=norm(href);
-    if(p)parent.postMessage({source:'zeal-frame',kind:'navigate',path:p},'*');});
+    e.preventDefault(); var p=norm(href), h=href.indexOf('#');
+    if(p)parent.postMessage({source:'zeal-frame',kind:'navigate',path:p,
+      fragment:h>=0?href.slice(h+1):''},'*');});
   addEventListener('DOMContentLoaded',function(){jump(); applyTheme();
     parent.postMessage({source:'zeal-frame',kind:'ready'},'*');});
 })();`;
@@ -449,10 +398,10 @@ function genericBridge(pageDir, fragment) {
 // Assemble the self-contained srcdoc document for a page: inline every same-bundle
 // stylesheet (+ its @import/url deps), inline <img> sources, drop dead external
 // scripts, prepend our data-URI fonts, and inject the bridge if the page lacks
-// one. `row.path` is the Documents-relative page path (the pack/store key base is
+// one. `row.path` is the docset-relative page path (its docdb key, see
 // docRelPath); assets resolve relative to the page's directory.
 async function assembleDoc(ds, row, html) {
-    const pageRel = docRelPath(ds, row.path);        // Contents/Resources/Documents/<doc>
+    const pageRel = docRelPath(row.path);
     const pageDir = dirOf(pageRel);
 
     // 1. Inline same-bundle stylesheets; drop other <link>s (icons/preload can't
@@ -483,9 +432,7 @@ async function assembleDoc(ds, row, html) {
     //    (ours announce themselves by posting source:'zeal-frame'). Real docsets
     //    put many symbols on one page, so the bridge scrolls to row.fragment (an
     //    apple_ref anchor) — mirrors pathToUrl's fragment derivation.
-    const docRel = stripDashEntry(row.path.split('#')[0]);
-    let frag = row.fragment || (row.path.includes('#') ? row.path.slice(row.path.indexOf('#') + 1) : '');
-    frag = stripDashEntry(frag);
+    const { file: docRel, frag } = splitPath(row.path, row.fragment);
     // Note: text size scales the whole app via a `zoom` on the top-level document
     // root, which also scales this frame's rendered content — so no per-frame zoom
     // is injected here (that would compound with the parent zoom).
@@ -516,42 +463,17 @@ async function assembleDoc(ds, row, html) {
 // it, and a real docset's own @font-face rules are stripped, not replaced.)
 const localFontFaces = '';
 
-// Fetch a /zeal-docset/ URL, ensuring the Service Worker is actually controlling
-// this page first (so the request is served from OPFS, never the network) and
-// retrying once on a non-ok response to ride out the first-load control-settle
-// window. Falls through to a plain fetch when there is no SW (dev-server mode).
-async function fetchSw(url) {
-    if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) {
-        await new Promise((res) => {
-            navigator.serviceWorker.addEventListener('controllerchange', res, { once: true });
-            setTimeout(res, 1000);
-        });
-    }
-    let r = await fetch(url);
-    if (!r.ok && url.includes('/zeal-docset/')) {
-        await new Promise((res) => setTimeout(res, 80));
-        r = await fetch(url);
-    }
-    return r;
-}
-
 function openDoc(row) {
     const ds = row.docset;
     currentDocsetId = ds.id;
     const token = ++openToken;
-    // The "open raw in a new tab" link is a top-level navigation, so it must be
-    // served by the Service Worker. Packed docsets live in a SQLite blob store the
-    // SW doesn't read (the prototype serves packs on the main thread only), so the
-    // link is omitted for them; the in-app reader below renders from the pack.
-    const rawUrl = (ds.meta.packed || ds.meta.tarix) ? null : registry.pathToUrl(ds, row.path, row.fragment, null);
     el.content.innerHTML = `
         <div class="reader">
             <div class="reader-head">
                 <span class="rh-dot" style="background:${ds.color}"></span>
-                <span class="rh-ds">${esc(ds.name)}</span><span class="rh-sep">/</span>
+                <span class="rh-ds">${esc(ds.label)}</span><span class="rh-sep">/</span>
                 <span class="rh-type">${esc(row.type)}</span>
                 <span class="rh-name">${esc(row.name)}</span>
-                ${rawUrl ? `<a class="rh-open" href="${esc(rawUrl)}" target="_blank" rel="noopener" title="Open page in new tab">↗</a>` : ''}
             </div>
             <iframe class="reader-frame" title="${esc(row.name)}"
                     sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
@@ -561,22 +483,14 @@ function openDoc(row) {
     frame.addEventListener('load', () => { postTheme(frame); frame.classList.add('ready'); });
     document.body.classList.add('viewing');
 
-    // Fetch the page through the SW (OPFS-backed) or the pack, inline ALL of its
-    // same-bundle subresources (assembleDoc), pre-apply the theme, and hand the
-    // self-contained doc to the sandboxed frame via srcdoc.
-    const pageUrl = registry.pathToUrl(ds, row.path, row.fragment, theme());
+    // Read the page out of the docdb, inline ALL of its same-bundle subresources
+    // (assembleDoc), pre-apply the theme, and hand the self-contained doc to the
+    // sandboxed frame via srcdoc.
     (async () => {
         try {
-            // Packed docsets: read from the SQLite blob store on this thread.
-            // Tarix docsets: read on demand from the retained archive (readAssetText
-            // → getTarix). Others: fetch through the SW (OPFS-backed).
-            const html = ds.meta.tarix
-                ? await readAssetText(ds, docRelPath(ds, row.path))
-                : ds.meta.packed
-                    ? await readPackedText(ds, docRelPath(ds, row.path))
-                    : await fetchSw(pageUrl).then((r) => r.text());
+            const html = await readAssetText(ds, docRelPath(row.path));
             if (token !== openToken) return; // a newer open superseded this one
-            if (html == null) throw new Error('page not found in pack');
+            if (html == null) throw new Error(`page not found: ${docRelPath(row.path)}`);
             const assembled = await assembleDoc(ds, row, html);
             if (token !== openToken) return; // assembleDoc awaits asset reads — recheck
             // The page's pre-paint script reads ?theme= from location.search; in a
@@ -607,16 +521,62 @@ function onFrameMessage(e) {
     if (!currentFrame || e.source !== currentFrame.contentWindow) return;
     if (m.kind === 'ready') { postTheme(currentFrame); return; }
     if (m.kind === 'navigate' && typeof m.path === 'string') {
-        openByPath(currentDocsetId, m.path);
+        openByPath(currentDocsetId, m.path, typeof m.fragment === 'string' ? m.fragment : '');
     }
 }
 
-function openByPath(docsetId, path) {
-    const row = registry.rowByPath(docsetId, path);
-    if (!row) return;
-    const idx = current.findIndex((r) => r.docset.id === docsetId && r.path === path);
+// Follow an in-page link. With a fragment, the entry that fragment names wins
+// (many entries share one page); if no entry has it, open the page's entry
+// scrolled to the link's fragment. A page with no index entry at all (common in
+// DevDocs output) still opens, as a synthetic "Page" row, if the file exists.
+async function openByPath(docsetId, path, fragment = '') {
+    const row = registry.rowByPath(docsetId, path, fragment);
+    const frag = splitPath(path, fragment).frag;
+    if (!row) {
+        // Reserve a navigation before the read, so a later navigation (another
+        // link, a result, or a slower/faster page read) supersedes this one.
+        const token = ++openToken;
+        const page = await pageRow(docsetId, path, frag);
+        if (page && token === openToken) { clearSelection(); openDoc(page); }
+        return;
+    }
+    if (frag && splitPath(row.path, row.fragment).frag !== frag) {
+        clearSelection();
+        openDoc({ ...row, fragment: frag });
+        return;
+    }
+    // Match by value: in search mode `current` holds fresh row objects from
+    // registry.search(), not the registry's own rows that rowByPath returns.
+    const idx = current.findIndex((r) => r.docset.id === docsetId && r.path === row.path
+        && (r.fragment || '') === (row.fragment || ''));
     if (idx >= 0) { selected = idx; applySelection(); }
-    else openDoc(row); // outside the current result set — just open it
+    else { clearSelection(); openDoc(row); } // outside the current result set — just open it
+}
+
+// The reader now shows something that isn't the selected result: drop the
+// selection so the list doesn't claim otherwise (applySelection with -1 opens nothing).
+function clearSelection() {
+    if (selected < 0) return;
+    selected = -1;
+    applySelection(false);
+}
+
+// A row for a docset page that has no index entry, or null when the file isn't
+// in the docset. Named after the page's first heading, else its <title>, else
+// its file name.
+async function pageRow(docsetId, path, frag) {
+    const ds = registry.docsets.find((d) => d.id === docsetId);
+    const file = docRelPath(path);
+    // Only pages: a link to an image or archive isn't something the reader shows.
+    if (!ds || !/\.x?html?$/i.test(file)) return null;
+    let html;
+    try { html = await readAssetText(ds, file); } catch (e) { console.error('[zeal] link target read failed:', e); return null; }
+    if (html == null) return null;
+    // Inert parse (no scripts run, nothing loads) just to read the text.
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const text = (n) => (n?.textContent || '').replace(/\s+/g, ' ').trim();
+    const name = text(doc.querySelector('h1')) || text(doc.querySelector('title')) || file.split('/').pop();
+    return { name, type: 'Page', path: file, fragment: frag || null, docset: ds };
 }
 
 // ------------------------------ Rail ------------------------------
@@ -630,7 +590,7 @@ function buildRail() {
     // filter the result set on/off rather than being a single-select list (a11y).
     el.docsetList.innerHTML = registry.docsets
         .map((d) => `<li><button class="rail-item" type="button" data-docset="${esc(d.id)}" aria-pressed="false" style="--brand:${d.color}">
-            <span class="dot" aria-hidden="true"></span><span class="label">${esc(d.name)}</span>
+            <span class="dot" aria-hidden="true"></span><span class="label">${esc(d.label)}</span>
             <span class="count">${d.rows.length}</span></button></li>`).join('');
 
     // Types: aggregated across all docsets.
@@ -663,9 +623,9 @@ function toggleFacet(kind, value, node) {
 // ------------------------------ FS-import (M5, SPEC §9.1) ------------------------------
 // Add a docset from the local filesystem into OPFS, live (no reload). The picker
 // + traversal + plist parsing live in import.mjs; here we drive the UI: read the
-// bundle, write it to OPFS via the documented import primitives (opfs.importDocset
-// + opfs.writeFile for the manifest), register it in the live registry, then
-// rebuild the rail and re-run the current query so it appears immediately.
+// bundle, convert it to one docdb file (docset-convert.mjs), install it into OPFS
+// (opfs.installDocDb), register it in the live registry, then rebuild the rail
+// and re-run the current query so it appears immediately.
 
 // A small transient toast (status/success/error). Auto-dismisses unless sticky.
 let toastTimer = 0;
@@ -714,88 +674,23 @@ function showFatal({ title, detail, hint }) {
 }
 
 let importing = false;
+// Convert a collected .docset bundle (import.mjs) to one docdb file, install it
+// into OPFS, and add it to the live registry — no reload. Used by every local
+// import source (folder picker, .zip, dropped .zip).
 async function importCollected(collected) {
     if (!collected) return;                      // user cancelled the OS picker
-    const { meta, entries, stats } = collected;
+    const { meta, stats } = collected;
+    toast(`Importing ${meta.name} — converting ${stats.files} files…`, 'info', true);
+    const bytes = await docsetToDocDb(sqlite, collected);
+    const entry = await opfs.installDocDb(meta, bytes);
+    await registry.addDocset(entry);
 
-    // Persist into OPFS as a single SQLite blob store (docpack.mjs) rather than
-    // exploding the bundle into thousands of small OPFS files — one big write
-    // instead of thousands of create+flush round-trips. `packed: true` is recorded
-    // in the manifest so the reader serves this docset from the pack after reload.
-    // The icon (if any) is a packable bundle file, so it travels inside the pack.
-    meta.packed = true;
-    toast(`Importing ${meta.name} — packing ${stats.files} files…`, 'info', true);
-    await opfs.importDocsetPacked(sqlite, meta, entries);
-    // Drop any previously-opened pack for this id (re-import replaces the bytes).
-    packCache.get(meta.id)?.close();
-    packCache.delete(meta.id);
-
-    // Rewrite docsets/index.json to include the new docset (replace any same-id
-    // entry so a re-import updates in place rather than duplicating).
-    const list = (await opfs.listDocsets()).filter((m) => m.id !== meta.id);
-    list.push(meta);
-    await opfs.writeFile('docsets/index.json', JSON.stringify({ docsets: list }, null, 2));
-
-    // Register live: open the just-written .dsidx from OPFS via the SW + merge in.
-    await registry.addDocset(meta);
-
-    // Refresh the in-memory views and the UI without a page reload.
     refreshDocsetViews();
     const kb = Math.max(1, Math.round(stats.bytes / 1024));
     toast(`Imported ${meta.name} — ${stats.files} files, ${kb.toLocaleString()} KB`, 'ok');
 }
 
-// Tarix install: open the downloaded archive + index, verify the index matches
-// the archive, then store ONLY the metadata (the
-// .dsidx the registry searches) plus the retained .tgz + index — the Documents/
-// tree is served on demand (getTarix), never unpacked. Returns true on success;
-// false if the index is unusable, so the caller falls back to a full extract.
-// `tarix` is the { archiveBytes, indexBytes } payload from feeds.mjs.
-async function installFromTarix(tarix, feedMeta, { ids, replaceId, feedRef, displayName }) {
-    const { archiveBytes, indexBytes } = tarix;
-    const index = openTarixIndex(sqlite, indexBytes);
-    try {
-        const archive = new TarixArchive({ index, source: new Blob([archiveBytes]) });
-        if (!(await archive.verify())) return false;        // stale/mismatched → full extract
-
-        // Pull just the metadata files out of the archive (no full extraction). The
-        // paths are prefixed with the archive root dir so collectFromFiles locates
-        // the bundle exactly as it would for a picked folder.
-        const rootDir = (index.rootPrefix || '').replace(/\/+$/, '');
-        const wanted = ['Contents/meta.json', 'Contents/Info.plist',
-            'Contents/Resources/docSet.dsidx', 'icon.png', 'icon@2x.png'];
-        const metaFiles = [];
-        for (const rel of wanted) {
-            const bytes = await archive.read(rel);
-            if (bytes) metaFiles.push({ path: rootDir ? `${rootDir}/${rel}` : rel, getBytes: async () => bytes });
-        }
-        if (!metaFiles.some((f) => /docSet\.dsidx$/.test(f.path))) return false; // no index → can't search
-
-        toast(`Installing ${displayName} (tarix)…`, 'info', true);
-        const collected = await collectFromFiles(metaFiles, { existingIds: ids });
-        if (replaceId) collected.meta.id = replaceId;
-        collected.meta.feed_url = feedMeta.feed_url || feedRef;
-        if (feedMeta.version) collected.meta.version = feedMeta.version;
-        if (feedMeta.title) collected.meta.title = feedMeta.title;
-        collected.meta.tarix = true;
-
-        await opfs.importDocsetTarix(collected.meta, collected.entries, archiveBytes, indexBytes);
-        tarixCache.get(collected.meta.id)?.close();
-        tarixCache.delete(collected.meta.id);
-
-        const list = (await opfs.listDocsets()).filter((m) => m.id !== collected.meta.id);
-        list.push(collected.meta);
-        await opfs.writeFile('docsets/index.json', JSON.stringify({ docsets: list }, null, 2));
-        await registry.addDocset(collected.meta);
-        refreshDocsetViews();
-        toast(`Imported ${collected.meta.name} — tarix (${fmtBytes(archiveBytes.byteLength)} archive, no unpack)`, 'ok');
-        return true;
-    } finally {
-        index.close();
-    }
-}
-
-// Re-sync the in-memory views + chrome after any docset change (import, feed
+// Re-sync the in-memory views + chrome after any docset change (import, catalog
 // install, update, remove) — no page reload. Shared by every acquisition and
 // lifecycle path so they all leave the UI consistent.
 function refreshDocsetViews() {
@@ -809,6 +704,19 @@ function refreshDocsetViews() {
     // Re-run in current mode so added/removed docsets are reflected in results.
     const activeText = searchSource === 'scoped' ? el.q.value : el.globalQ.value;
     query(activeText);
+    // Swap between the empty state and the welcome as docs come and go.
+    if (!nds) showHome();
+    else if (el.content.querySelector('.welcome.empty')) showHome();
+}
+
+// The reading pane's resting state: the welcome when docs are installed,
+// otherwise the "No docs yet" empty state.
+function showHome() {
+    currentFrame = null;
+    document.body.classList.remove('viewing');
+    el.content.innerHTML = registry.docsets.length
+        ? renderWelcome(registry.totalSymbols, SUGGESTIONS, opfsBackend)
+        : renderEmpty();
 }
 
 // Run an import from one of the pickers, guarding against concurrent runs and
@@ -902,153 +810,63 @@ function wireImport() {
     }
 }
 
-// ------------------------------ Catalog + lifecycle (M5 §9.2) ------------------------------
-// The acquisition gap the spike left open: download docsets from a feed (no local
-// file needed) and manage installed ones (update / remove). The feed → archive →
-// extract logic is feeds.mjs; the extracted files go through the SAME import
-// pipeline (collectFromFiles → importCollected) as FS-import, so a downloaded
-// docset and a folder-imported one are byte-identical on disk. CORS blocks feed
-// hosts in the PWA, so downloads route through a user-configured proxy (Electron
-// needs none); the proxy lives in localStorage and is editable in this dialog.
+// ------------------------------ Add-docs dialog + lifecycle (M5 §9.2) ------------------------------
+// Three parts: the docs catalog (one row per doc, one chip per version — click
+// to enable, disable or update), installed docs the catalog doesn't list (local
+// imports; remove), and local import (folder / .zip). A storage line sits at
+// the foot.
 
-const PROXY_KEY = 'zeal-cors-proxy';
-const getProxy = () => localStorage.getItem(PROXY_KEY) || '';
-const setProxy = (v) => v ? localStorage.setItem(PROXY_KEY, v) : localStorage.removeItem(PROXY_KEY);
+const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
 
-// The Electron bridge, when present (preload.js exposes window.zealNative). In the
-// plain PWA this is undefined and the CORS-proxy path below is used instead.
-const nativeBridge = () =>
-    (typeof window !== 'undefined' && window.zealNative && window.zealNative.isElectron)
-        ? window.zealNative : null;
+// The loaded catalog (or why it failed), the URL it came from, the rows last
+// rendered, and the version ids mid-download/removal. Reloaded every time the
+// dialog opens, so a newly published build shows as an update without a reload.
+// `unset` is true when no catalog URL is configured at all (nothing to fetch).
+const cat = { data: null, error: null, unset: false, loading: false, url: '', rows: [], busy: new Set() };
 
-// Adapt zealNative.fetchUrl (a CORS-free byte pipe through the main process) into
-// the minimal Response-like that feeds.mjs's fetchImpl needs: ok/status, a
-// headers.get for content-type/length, and text()/arrayBuffer(). No streaming
-// body, so feeds.mjs takes its arrayBuffer fallback (one progress tick, fine for
-// a desktop fetch). This is the ONE seam that differs from the PWA — everything
-// downstream (extract → collectFromFiles → OPFS) is shared. (ROADMAP M7 wiring.)
-function nativeFetchImpl(native) {
-    return async (url) => {
-        const r = await native.fetchUrl(url);
-        const bytes = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes || []);
-        return {
-            ok: r.ok,
-            status: r.status,
-            headers: {
-                get: (h) => {
-                    const k = String(h).toLowerCase();
-                    if (k === 'content-type') return r.contentType || '';
-                    if (k === 'content-length') return r.contentLength != null ? String(r.contentLength) : null;
-                    return null;
-                },
-            },
-            body: null,
-            async text() { return new TextDecoder().decode(bytes); },
-            async arrayBuffer() {
-                return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-            },
-        };
-    };
+// The effective catalog URL, absolute ('' when none is configured).
+function resolvedCatalogUrl() {
+    const raw = catalogUrl();
+    return raw ? new URL(raw, location.href).href : '';
 }
 
-let _catalog = null;                 // cached catalog.json ({ docsets:[...] })
-async function loadCatalog() {
-    if (_catalog) return _catalog;
-    try { _catalog = (await (await fetch('./catalog.json')).json()).docsets || []; }
-    catch { _catalog = []; }
-    return _catalog;
-}
-
-// Find an installed docset that came from this feed URL (so the catalog can show
-// "Installed / Update" instead of "Install"). Installs stamp meta.feed_url.
-const installedByFeed = (feed) => registry.docsets.find((d) => d.meta.feed_url === feed);
-
-let acquiring = false;               // guards the catalog against concurrent ops
-
-// Download + install a docset from a feed. `replaceId` (update path) keeps the
-// existing id so the install replaces in place rather than creating a -2 copy.
-async function acquireFromFeed(feedRef, { displayName = 'docset', replaceId = null } = {}) {
-    if (acquiring) return;
-    if (!opfsBackend) { toast('Installing needs the OPFS/Service-Worker backend (unavailable here).', 'err'); return; }
-    acquiring = true;
-    renderCatalog();                 // reflect the busy state (buttons disable)
-    // In Electron, fetch through the native bridge (no CORS, no proxy); in the
-    // PWA, use the browser fetch + any configured CORS proxy. Only the fetch
-    // differs — the extract + OPFS install pipeline below is identical.
-    const native = nativeBridge();
-    const proxy = native ? '' : getProxy();
-    const fetchImpl = native ? nativeFetchImpl(native) : fetch;
-    try {
-        const onProgress = (p) => {
-            if (p.phase === 'feed') toast(`Fetching ${displayName} feed…`, 'info', true);
-            else if (p.phase === 'download') {
-                const mb = (n) => (n / 1048576).toFixed(1);
-                toast(p.total ? `Downloading ${displayName} — ${mb(p.received)} / ${mb(p.total)} MB`
-                              : `Downloading ${displayName} — ${mb(p.received)} MB`, 'info', true);
-            } else if (p.phase === 'extract') toast(`Extracting ${displayName}…`, 'info', true);
-        };
-        const result = await downloadDocsetFiles(feedRef, { proxy, onProgress, fetchImpl });
-
-        // The id set for collision resolution. For an update, exclude the id being
-        // replaced so the same id is reused (pinned below).
-        const ids = new Set(registry.docsets.map((d) => d.id));
-        if (replaceId) ids.delete(replaceId);
-
-        // Tarix path: verify the index against the archive and, if usable, install
-        // the compressed bundle (documents served on demand). On any problem fall
-        // through to a full extract of the archive we already downloaded — the
-        // verify-or-full-extract fallback.
-        if (result.tarix) {
-            const ok = await installFromTarix(result.tarix, result.feedMeta,
-                { ids, replaceId, feedRef, displayName });
-            if (ok) return;
-            toast(`${displayName}: tarix index unusable — extracting fully…`, 'info', true);
-        }
-        const files = result.files || await untarGz(result.tarix.archiveBytes);
-        const feedMeta = result.feedMeta;
-
-        // Reuse the FS-import collector for the full/packed path.
-        const collected = await collectFromFiles(files, {
-            existingIds: ids,
-            onProgress: ({ done, total }) => toast(`Reading ${done}/${total} files…`, 'info', true),
-        });
-        if (replaceId) collected.meta.id = replaceId;
-
-        // Stamp feed provenance so the docset can be updated later.
-        collected.meta.feed_url = feedMeta.feed_url || feedRef;
-        if (feedMeta.version) collected.meta.version = feedMeta.version;
-        if (feedMeta.title) collected.meta.title = feedMeta.title;
-
-        await importCollected(collected);          // writes OPFS + adds to registry live
-    } catch (e) {
-        console.error('[zeal] feed install failed:', e);
-        if (isQuotaError(e)) {
-            toast(`${displayName}: ${importErrorMessage(e)}`, 'err');
-        } else {
-            const hint = !native && !proxy && /Failed to fetch|HTTP 0|NetworkError|CORS/i.test(e.message || '')
-                ? ' — feed hosts block cross-origin requests; set a CORS proxy in Settings.' : '';
-            toast(`${displayName}: ${e.message || 'install failed'}${hint}`, 'err');
-        }
-    } finally {
-        acquiring = false;
+// Bumped by every refresh: only the latest fetch may write `cat`, so a slow
+// earlier request (or one for a URL since cleared) can't overwrite newer state.
+let catalogGen = 0;
+async function refreshCatalog() {
+    const gen = ++catalogGen;
+    cat.url = resolvedCatalogUrl();
+    cat.unset = !cat.url;
+    if (cat.unset) {
+        // No catalog configured: not an error, and nothing to retry.
+        cat.data = null;
+        cat.error = null;
+        cat.loading = false;
         renderCatalog();
+        return;
     }
+    cat.loading = true;
+    renderCatalog();
+    let data = null, error = null;
+    try { data = await loadCatalog(cat.url); }
+    catch (e) { error = e; }
+    if (gen !== catalogGen) return; // superseded while fetching
+    if (error) console.warn('[zeal] docs catalog unavailable:', error);
+    cat.data = data;
+    cat.error = error;
+    cat.loading = false;
+    renderCatalog();
 }
 
-// Remove an installed docset (two-click confirm on the button itself — no native
-// dialog). Deletes the OPFS subtree + manifest entry, drops the live registry +
-// any cached pack, and re-syncs the UI.
-async function removeDocsetUI(id, name) {
-    if (acquiring) return;
+// Remove an installed docset. Deletes its OPFS directory + manifest entry, drops
+// it from the live registry (closing its docdb), and re-syncs the UI.
+async function removeDocsetUI(id) {
+    const label = registry.docsets.find((d) => d.id === id)?.label || id;
     await opfs.removeDocset(id);
-    packCache.get(id)?.close();
-    packCache.delete(id);
-    tarixCache.get(id)?.close();
-    tarixCache.delete(id);
     registry.removeDocset(id);
     if (activeDocset === id) activeDocset = null;
     refreshDocsetViews();
-    toast(`Removed ${name}.`, 'ok');
+    toast(`Removed ${label}.`, 'ok');
     renderCatalog();
 }
 
@@ -1059,68 +877,194 @@ function fmtBytes(n) {
     return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
 }
 
-// Render the manage/catalog dialog body: installed docsets (update/remove), the
-// browsable catalog (install), an add-by-URL field, storage usage, proxy setting.
+// Throw unless these bytes are a docdb the registry can load and search — the
+// registry's own check, run before anything is written, so a bad file never
+// replaces a working one.
+function checkDocDb(bytes) {
+    validateDocDb(sqlite, bytes);
+}
+
+// Download, verify and install one catalog version (a new one, or an update of
+// an installed one). The installed copy is only touched once the new bytes are
+// downloaded, sha256-checked and opened, so a failure leaves it as it was.
+async function installVersion(row, chip) {
+    const { entry } = chip;
+    const label = `${row.name} ${entry.version}`;
+    if (cat.busy.has(entry.id)) return;
+    if (!opfsBackend) {
+        toast('Adding docs needs the OPFS/Service-Worker backend (unavailable here).', 'err');
+        return;
+    }
+    // Claimed synchronously, before the first await, so a double click (or a
+    // chip click during a row update) can't start a second download.
+    cat.busy.add(entry.id);
+    // Ask for twice the file size free: the download is held in memory and then
+    // written to OPFS, and an update keeps the old copy until the new one is in.
+    const needed = entry.size * 2;
+    const noRoom = `Not enough storage for ${label} (${fmtBytes(needed)} needed)`;
+    const updating = chip.state === 'update';
+    try {
+        const est = await opfs.estimate();
+        if (est && est.quota != null && needed > est.quota - (est.usage || 0)) {
+            toast(noRoom, 'err');
+            return;
+        }
+        renderCatalog();
+        toast(`${updating ? 'Updating' : 'Downloading'} ${label}…`, 'info', true);
+        const bytes = await downloadVersion(entry);
+        checkDocDb(bytes);
+        const meta = await opfs.installDocDb({
+            id: entry.id, name: row.name, color: safeColor(row.color), icon: row.icon,
+            doc: row.doc, version: entry.version, release: entry.release,
+            sha256: entry.sha256, catalogUrl: cat.url,
+        }, bytes);
+        await registry.addDocset(meta);
+        refreshDocsetViews();
+        toast(`${updating ? 'Updated' : 'Added'} ${label}.`, 'ok');
+    } catch (e) {
+        console.error(`[zeal] ${updating ? 'update' : 'download'} of ${entry.id} failed:`, e);
+        toast(isQuotaError(e) ? noRoom : `Couldn't download ${label}. Try again.`, 'err');
+    } finally {
+        cat.busy.delete(entry.id);
+        renderCatalog();
+    }
+}
+
+// A chip click: off -> install, on -> remove, update -> update.
+// Remove under the same per-id busy lock installs and updates take, so a
+// remove can't race an in-flight download of that id (which would otherwise
+// reinstall it afterwards), and a second click is ignored. Used by the `on`
+// chip and the Installed list's Remove (catalog versions and local imports).
+async function removeLocked(id) {
+    if (cat.busy.has(id)) return;
+    cat.busy.add(id);
+    try { await removeDocsetUI(id); }
+    finally { cat.busy.delete(id); renderCatalog(); }
+}
+
+async function onChip(id) {
+    const row = cat.rows.find((r) => r.chips.some((c) => c.id === id));
+    const chip = row?.chips.find((c) => c.id === id);
+    if (!chip || cat.busy.has(id)) return;
+    if (chip.state === 'on') {
+        await removeLocked(id);
+    } else {
+        await installVersion(row, chip);
+    }
+}
+
+// The row's "Update" button updates every version in that row that has one,
+// one after another. Each queued version is re-checked against what's installed
+// right before its turn: one removed (or already updated) while an earlier
+// download ran is skipped, not reinstalled from the click-time snapshot.
+const updatingDocs = new Set();
+async function onUpdateDoc(doc) {
+    const row = cat.rows.find((r) => r.doc === doc);
+    if (!row || updatingDocs.has(doc)) return;
+    updatingDocs.add(doc);
+    try {
+        const queued = row.chips.filter((c) => c.state === 'update').map((c) => c.id);
+        for (const id of queued) {
+            if (!cat.data || cat.busy.has(id)) continue;
+            const now = catalogRows(cat.data, registry.docsets.map((d) => d.meta)).find((r) => r.doc === doc);
+            const chip = now?.chips.find((c) => c.id === id);
+            if (chip?.state === 'update') await installVersion(now, chip);
+        }
+    } finally { updatingDocs.delete(doc); }
+}
+
+// A chip shows the version, and — when clicking it would download (off or
+// update) — the download size, muted. The accessible name carries both.
+function chipHtml(row, c) {
+    const label = `${row.name} ${c.version}`;
+    const busy = cat.busy.has(c.id);
+    const size = c.state === 'on' ? '' : fmtBytes(c.size);
+    const aria = [label, c.state === 'update' ? 'update available' : '', size].filter(Boolean).join(', ');
+    const title = c.state === 'off' ? `Add ${label}` : c.state === 'on' ? `Remove ${label}` : `Update ${label}`;
+    return `<button class="ver-chip" type="button" data-act="chip" data-id="${escAttr(c.id)}"`
+        + ` data-state="${c.state}" aria-pressed="${c.state !== 'off'}" aria-label="${escAttr(aria)}"`
+        + ` title="${escAttr(title)}"${busy ? ' aria-disabled="true" aria-busy="true"' : ''}>`
+        + `<span class="ver-num">${esc(c.version)}</span>`
+        + `${size ? `<span class="ver-size">${esc(size)}</span>` : ''}`
+        + `${c.state === 'update' ? '<span class="upd-dot" aria-hidden="true"></span>' : ''}</button>`;
+}
+
+function docRowHtml(r) {
+    const hasUpdate = r.chips.some((c) => c.state === 'update');
+    return `<li class="cat-row doc-row" data-doc="${escAttr(r.doc)}" style="--brand:${safeColor(r.color)}">
+        <span class="cat-icon" aria-hidden="true">${esc(r.icon || r.name.slice(0, 1))}</span>
+        <span class="cat-meta"><span class="cat-name">${esc(r.name)}</span>
+            <span class="ver-chips" role="group" aria-label="${escAttr(r.name)} versions">${r.chips.map((c) => chipHtml(r, c)).join('')}</span></span>
+        ${hasUpdate ? `<button class="cat-btn primary" type="button" data-act="update-doc" data-doc="${escAttr(r.doc)}">Update</button>` : ''}
+    </li>`;
+}
+
+// The focused control's identity, so a re-render can put focus back on it.
+function focusSelector(node) {
+    if (!node?.dataset?.act) return null;
+    const keys = ['act', 'id', 'doc', 'name'].filter((k) => node.dataset[k] != null);
+    return keys.map((k) => `[data-${k}="${CSS.escape(node.dataset[k])}"]`).join('');
+}
+
+// Render the dialog body. Async only for the storage estimate; a newer render
+// supersedes an older one still waiting on it.
+let renderToken = 0;
 async function renderCatalog() {
     if (!el.catalogBody) return;
-    const cat = await loadCatalog();
-    const busy = acquiring ? ' disabled' : '';
-
-    const installed = registry.docsets.map((d) => {
-        const ver = d.meta.version ? ` <span class="cat-ver">${esc(d.meta.version)}</span>` : '';
-        const upd = d.meta.feed_url
-            ? `<button class="cat-btn" data-act="update" data-feed="${esc(d.meta.feed_url)}" data-id="${esc(d.id)}" data-name="${esc(d.name)}"${busy}>Update</button>`
-            : '';
-        return `<li class="cat-row" style="--brand:${d.color}">
-            <span class="cat-dot"></span>
-            <span class="cat-meta"><span class="cat-name">${esc(d.name)}${ver}</span>
-                <span class="cat-sub">${d.rows.length.toLocaleString()} symbols</span></span>
-            ${upd}
-            <button class="cat-btn danger" data-act="remove" data-id="${esc(d.id)}" data-name="${esc(d.name)}"${busy}>Remove</button>
-        </li>`;
-    }).join('') || `<li class="cat-empty">No docsets installed yet.</li>`;
-
-    const available = cat.map((c) => {
-        const here = installedByFeed(c.feed);
-        const btn = here
-            ? `<span class="cat-installed">✓ Installed</span>`
-            : `<button class="cat-btn primary" data-act="install" data-feed="${esc(c.feed)}" data-name="${esc(c.title || c.name)}"${busy}>Install</button>`;
-        return `<li class="cat-row" style="--brand:${c.color || 'var(--accent)'}">
-            <span class="cat-dot"></span>
-            <span class="cat-meta"><span class="cat-name">${esc(c.title || c.name)}</span>
-                <span class="cat-sub">${esc(c.description || '')}</span></span>
-            ${btn}
-        </li>`;
-    }).join('');
-
+    const token = ++renderToken;
     const est = await opfs.estimate();
+    if (token !== renderToken) return;
+
+    cat.rows = cat.data ? catalogRows(cat.data, registry.docsets.map((d) => d.meta)) : [];
+    const chipState = new Map(cat.rows.flatMap((r) => r.chips.map((c) => [c.id, c.state])));
+
+    let status = '';
+    if (cat.unset) {
+        status = `<p class="cat-empty" role="status">No docs catalog is set up yet. You can still add docs from local files.</p>`;
+    } else if (cat.error) {
+        status = `<div class="cat-error" role="alert"><span>Can't reach the docs catalog. Installed docs still work.</span>
+            <button class="cat-btn" type="button" data-act="retry-catalog">Retry</button></div>`;
+    } else if (cat.loading && !cat.data) {
+        status = `<p class="cat-empty">Loading…</p>`;
+    }
+
+    // Installed docs with no one-click remove above: local imports, versions
+    // dropped from the catalog, everything while it can't load, and versions
+    // with an update (their chip updates, and updating needs the network and
+    // room — removing must not). Up-to-date catalog versions are left out:
+    // their `on` chip already removes them.
+    const others = registry.docsets.filter((d) => chipState.get(d.id) !== 'on');
+    const othersHtml = others.map((d) => `<li class="cat-row" style="--brand:${d.color}">
+            <span class="cat-dot"></span>
+            <span class="cat-meta"><span class="cat-name">${esc(d.label)}</span>
+                <span class="cat-sub">${chipState.get(d.id) === 'update' ? 'Update available · ' : ''}${d.rows.length.toLocaleString()} symbols</span></span>
+            <button class="cat-btn danger" type="button" data-act="remove" data-id="${escAttr(d.id)}" data-name="${escAttr(d.name)}"${cat.busy.has(d.id) ? ' disabled aria-busy="true"' : ''}>Remove</button>
+        </li>`).join('');
+
     const usage = est && est.usage != null
         ? `<div class="cat-storage">Storage used: ${fmtBytes(est.usage)}${est.quota ? ` of ${fmtBytes(est.quota)}` : ''}</div>`
         : '';
 
-    const proxy = getProxy();
+    const focused = el.catalogBody.contains(document.activeElement) ? focusSelector(document.activeElement) : null;
     el.catalogBody.innerHTML = `
         <section class="cat-section">
-            <h3>Installed <span class="cat-count">${registry.docsets.length}</span></h3>
-            <ul class="cat-list">${installed}</ul>
+            <h3>Docs</h3>
+            ${status}
+            <ul class="cat-list" id="catalog-list">${cat.rows.map(docRowHtml).join('')}</ul>
         </section>
-        <section class="cat-section">
-            <h3>Browse catalog</h3>
-            <ul class="cat-list">${available}</ul>
-            <div class="cat-url">
-                <input id="catUrl" type="url" placeholder="…or paste a docset feed URL (.xml / .json)" spellcheck="false">
-                <button class="cat-btn" data-act="add-url"${busy}>Add</button>
-            </div>
-        </section>
+        ${others.length ? `<section class="cat-section">
+            <h3>Installed <span class="cat-count">${others.length}</span></h3>
+            <ul class="cat-list">${othersHtml}</ul>
+        </section>` : ''}
         <section class="cat-section">
             <h3>Add from local files</h3>
             <p class="cat-import-hint">Drop a zipped .docset onto the sidebar, or pick a file below.</p>
             <div class="cat-import">
-                <button class="cat-import-btn" data-act="import-folder"${busy}>
+                <button class="cat-import-btn" type="button" data-act="import-folder">
                     <span class="cat-import-icon">📁</span>
                     <span class="cat-import-label">Add folder…<span class="cat-import-sub">Pick an unpacked .docset directory</span></span>
                 </button>
-                <button class="cat-import-btn" data-act="import-zip"${busy}>
+                <button class="cat-import-btn" type="button" data-act="import-zip">
                     <span class="cat-import-icon">📦</span>
                     <span class="cat-import-label">Add .zip file…<span class="cat-import-sub">Pick a zipped .docset archive</span></span>
                 </button>
@@ -1128,18 +1072,8 @@ async function renderCatalog() {
         </section>
         <footer class="cat-foot">
             ${usage}
-            ${nativeBridge()
-                ? `<p class="cat-note">Running in the desktop app — feeds download directly, no proxy needed.</p>`
-                : `<details class="cat-proxy"${proxy ? ' open' : ''}>
-                <summary>Download settings (CORS proxy)</summary>
-                <p>Docset feeds aren't served with cross-origin headers, so the web app
-                   needs a CORS proxy to download them. (The Electron app needs none.)
-                   Use a proxy you trust; <code>{url}</code> is replaced with the target.</p>
-                <div class="cat-url">
-                    <input id="catProxy" type="url" placeholder="https://your-proxy/?url={url}" value="${esc(proxy)}" spellcheck="false">
-                </div>
-            </details>`}
         </footer>`;
+    if (focused) el.catalogBody.querySelector(focused)?.focus();
 }
 
 // The control that opened the dialog — focus returns here on close (a11y: a modal
@@ -1147,18 +1081,12 @@ async function renderCatalog() {
 let lastFocused = null;
 
 // Currently-visible, tab-reachable controls inside a container, in DOM order.
-// offsetParent === null filters out anything display:none (e.g. the proxy input
-// inside a collapsed <details>), so the trap only cycles what's actually shown.
+// offsetParent === null filters out anything display:none, so the trap only
+// cycles what's actually shown.
 function focusables(container) {
     if (!container) return [];
-    // `summary` is focusable too (the proxy <details> toggle) — omitting it would
-    // leave an unguarded tab exit just past the computed "last" element.
-    const sel = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+    const sel = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
     return [...container.querySelectorAll(sel)].filter((n) => {
-        // Content inside a collapsed <details> isn't actually tabbable (the browser
-        // skips it) even though it can report a non-null offsetParent — only the
-        // <summary> is. Counting it would make a phantom "last" the trap never reaches.
-        if (n.tagName !== 'SUMMARY' && n.closest('details:not([open])')) return false;
         return n.offsetParent !== null;
     });
 }
@@ -1167,8 +1095,9 @@ function openCatalog() {
     if (!el.catalog) return;
     lastFocused = document.activeElement;
     el.catalog.hidden = false;
+    el.getDocsets?.setAttribute('aria-expanded', 'true');
     document.body.classList.add('modal-open');
-    renderCatalog();
+    refreshCatalog();
     // Move focus into the dialog (the close button is always present, even before
     // the async body renders); fall back to the dialog card itself.
     const card = el.catalog.querySelector('.modal-card');
@@ -1177,6 +1106,7 @@ function openCatalog() {
 function closeCatalog() {
     if (!el.catalog) return;
     el.catalog.hidden = true;
+    el.getDocsets?.setAttribute('aria-expanded', 'false');
     document.body.classList.remove('modal-open');
     // Return focus to the trigger so keyboard/AT users land where they left off.
     if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus();
@@ -1193,27 +1123,27 @@ function wireCatalog() {
         const btn = e.target.closest('[data-act]');
         if (!btn) return;
         const act = btn.dataset.act;
-        if (act === 'install') acquireFromFeed(btn.dataset.feed, { displayName: btn.dataset.name });
-        else if (act === 'update') acquireFromFeed(btn.dataset.feed, { displayName: btn.dataset.name, replaceId: btn.dataset.id });
-        else if (act === 'remove') {
+        if (act === 'remove') {
+            // Busy (mid-download, mid-update or mid-removal): ignore, even if the
+            // button was rendered before the lock was taken.
+            if (cat.busy.has(btn.dataset.id)) return;
             // Two-click confirm, inline on the button (no native dialog).
-            if (btn.dataset.confirm) { removeDocsetUI(btn.dataset.id, btn.dataset.name); }
+            if (btn.dataset.confirm) { removeLocked(btn.dataset.id); }
             else {
                 btn.dataset.confirm = '1'; btn.textContent = 'Confirm';
                 setTimeout(() => { if (btn.isConnected) { delete btn.dataset.confirm; btn.textContent = 'Remove'; } }, 2500);
             }
-        } else if (act === 'add-url') {
-            const url = el.catalog.querySelector('#catUrl')?.value.trim();
-            if (url) acquireFromFeed(url, { displayName: 'docset' });
+        } else if (act === 'chip') {
+            onChip(btn.dataset.id);
+        } else if (act === 'update-doc') {
+            onUpdateDoc(btn.dataset.doc);
+        } else if (act === 'retry-catalog') {
+            refreshCatalog();
         } else if (act === 'import-folder') {
             closeCatalog(); pickFolder();
         } else if (act === 'import-zip') {
             closeCatalog(); pickZipFile();
         }
-    });
-    // Persist the proxy as it's edited.
-    el.catalog.addEventListener('input', (e) => {
-        if (e.target.id === 'catProxy') setProxy(e.target.value.trim());
     });
     // Escape closes the dialog.
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.catalog.hidden) closeCatalog(); });
@@ -1237,8 +1167,16 @@ function move(delta) {
     applySelection();
 }
 
+// True while the user is typing in a text field, where "/" is just a character.
+function typingInField() {
+    const a = document.activeElement;
+    return !!a && (a.isContentEditable || a.tagName === 'TEXTAREA'
+        || (a.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'submit', 'reset'].includes(a.type)));
+}
+
 function onKey(e) {
-    if (e.key === '/' && document.activeElement !== el.q) {
+    // "/" jumps to the all-docs search from anywhere but a text field.
+    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !typingInField()) {
         e.preventDefault(); focusSearch(); return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); focusSearch(); return; }
@@ -1337,8 +1275,8 @@ function onFontDocClick(e) { if (!el.fontmenu.contains(e.target)) closeFontMenu(
 // Register the service worker. It precaches the app shell (offline boot) and
 // serves docset files from OPFS under /zeal-docset/ (the HttpServer analogue).
 // Returns true if a controller is (or becomes) active — i.e. the OPFS/SW storage
-// backend is usable; false on no-SW environments (then we fall back to the dev
-// server so `python3 -m http.server` still works).
+// backend is usable; false on no-SW environments (then the app runs empty, with
+// the limited-mode notice).
 async function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return false;
     try {
@@ -1380,53 +1318,6 @@ async function registerServiceWorker() {
     }
 }
 
-// List a bundle's Documents/ files + assets from its .dsidx (self-discovering
-// seed — no sidecar file lists needed). Deserializes the index into a throwaway
-// in-memory DB, builds the ZDash view if needed (so `path` is queryable for both
-// schemas), and returns bundle-relative paths under documents/, plus _doc.css.
-function listBundleFiles(sqlite3, m, dsidxBytes) {
-    const db = new sqlite3.oo1.DB();
-    try {
-        const p = sqlite3.wasm.allocFromTypedArray(dsidxBytes);
-        db.checkRc(sqlite3.capi.sqlite3_deserialize(
-            db.pointer, 'main', p, dsidxBytes.length, dsidxBytes.length,
-            sqlite3.capi.SQLITE_DESERIALIZE_RESIZEABLE | sqlite3.capi.SQLITE_DESERIALIZE_FREEONCLOSE));
-
-        let hasSearchIndex = false;
-        db.exec({
-            sql: `SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name='searchIndex' COLLATE NOCASE`,
-            callback: () => { hasSearchIndex = true; },
-        });
-        if (!hasSearchIndex) {
-            // ZDash: create the same view registry.mjs uses so `path` is selectable.
-            db.exec(`CREATE VIEW IF NOT EXISTS searchIndex AS
-               SELECT ztokenname AS name, ztypename AS type, zpath AS path, zanchor AS fragment
-               FROM ztoken
-               INNER JOIN ztokenmetainformation ON ztoken.zmetainformation = ztokenmetainformation.z_pk
-               INNER JOIN zfilepath ON ztokenmetainformation.zfile = zfilepath.z_pk
-               INNER JOIN ztokentype ON ztoken.ztokentype = ztokentype.z_pk`);
-        }
-
-        const seen = new Set();
-        db.exec({
-            sql: 'SELECT DISTINCT path FROM searchIndex',
-            rowMode: 'object',
-            callback: (r) => {
-                if (!r.path) return;
-                // Strip any #fragment embedded in a Dash path.
-                const hash = r.path.indexOf('#');
-                const clean = hash >= 0 ? r.path.slice(0, hash) : r.path;
-                seen.add(`${m.documents}/${clean}`);
-            },
-        });
-        // The shared stylesheet every generated page references (../_doc.css).
-        seen.add(`${m.documents}/_doc.css`);
-        return [...seen];
-    } finally {
-        db.close();
-    }
-}
-
 // ------------------------------ Boot ------------------------------
 async function main() {
     // Pre-flight: the search core is sqlite-as-WASM, so without WebAssembly the
@@ -1438,48 +1329,37 @@ async function main() {
     }
 
     const sqlite3 = await sqlite3InitModule();
-    sqlite = sqlite3;   // shared with the packed-docset content provider (getPack)
+    sqlite = sqlite3;   // shared with the import path (docsetToDocDb)
 
-    // M4 offline shell: register the SW, request durable storage, and seed OPFS
-    // from the dev-server bundles on first run. Seeding is INDEX-FIRST: only the
-    // small .dsidx indexes are copied up front (so search goes live immediately),
-    // then the Documents/ HTML streams in afterward (deferDocSeed below) while
-    // the SW falls back to the origin for any page opened in the meantime. No
-    // reload: the SW (skipWaiting + clients.claim) controls this page before
-    // registerServiceWorker() resolves, and un-seeded docs load via that fallback.
+    // Offline shell: register the SW and request durable storage. The app ships
+    // no docs — whatever the user installed lives in OPFS (docsets/index.json +
+    // one doc.docdb per docset). Docs left by older builds (a different layout)
+    // are removed first, with a one-time notice.
     const swActive = await registerServiceWorker();
-    let registryOpts = {};
-    let deferDocSeed = null;   // { manifest, fetchBytes } — run after the UI is up
+    let manifest = [];
     if (swActive && opfs.opfsSupported()) {
         const persisted = await opfs.requestPersistence();
         console.log('[zeal] persistent storage:', persisted);
-        // Strict: a 404 must throw, not silently store the error page's bytes
-        // (which would corrupt a .dsidx / doc in OPFS).
-        const fetchBytes = async (url) => {
-            const r = await fetch(url);
-            if (!r.ok) throw new Error(`fetch ${url} → ${r.status}`);
-            return new Uint8Array(await r.arrayBuffer());
-        };
-        let manifest;
-        if (!(await opfs.isSeeded())) {
-            console.log('[zeal] seeding docset indexes…');
-            manifest = await (await fetch('./docsets/index.json')).json();
-            await opfs.seedIndex(manifest, fetchBytes);   // small + fast: just .dsidx + meta
-            console.log('[zeal] index seed complete; documents will stream in.');
-        } else {
-            manifest = { docsets: await opfs.listDocsets() };
+        // Best effort: a failed cleanup must not stop boot. Old-layout entries it
+        // couldn't remove are skipped below (they can't be opened anyway), and the
+        // next boot tries again.
+        let cleared = [];
+        try { cleared = await opfs.clearLegacy(); }
+        catch (e) { console.error('[zeal] clearing legacy docsets failed; continuing:', e); }
+        if (cleared.length) {
+            console.log('[zeal] cleared legacy docsets:', cleared);
+            addBanner({
+                title: 'Your installed docs were cleared by an update.',
+                detail: 'Add them again from Browse docs.',
+            }, 'warn');
         }
-        // Discovery + serving come from OPFS via the SW (no network).
-        opfsBackend = true;                              // FS-import is available
-        registryOpts = { manifest: manifest.docsets };
-        deferDocSeed = { manifest, fetchBytes };         // background-seed docs below
+        manifest = (await opfs.listDocsets()).filter((m) => m.docdb);
+        opfsBackend = true;                              // import is available
     } else {
         // No SW/OPFS (e.g. unsupported context, a private window, an insecure
-        // origin, or a failed worker registration): fall back to the dev server so
-        // the app still runs read-only against the built-in docsets — but say so,
-        // first-class, instead of only a console.warn (ROADMAP P1 failure UX).
-        console.warn('[zeal] no service worker / OPFS — using dev-server backend.');
-        registryOpts = { useDevServer: true };
+        // origin, or a failed worker registration): there is nowhere to keep docs,
+        // so the app runs empty — and says so, first-class (ROADMAP P1 failure UX).
+        console.warn('[zeal] no service worker / OPFS — nothing can be installed.');
         const notice = degradedNotice({
             secureContext: typeof isSecureContext === 'undefined' ? true : isSecureContext,
             opfs: opfs.opfsSupported(),
@@ -1489,13 +1369,12 @@ async function main() {
         if (notice) addBanner(notice, 'warn');
     }
 
-    // Build the registry: opens each .dsidx in sqlite-wasm (deserialized from the
-    // bytes resolveUrl points at — OPFS via SW, or the dev server), registers
-    // zealScore, creates the ZDash view where needed, and reads each docset's
-    // full symbol set. The storage backend is hidden behind the resolveUrl seam.
-    registry = await createRegistry(sqlite3, scoreFunction, registryOpts);
+    // Build the registry: opens each doc.docdb in sqlite-wasm (deserialized from
+    // the bytes resolveUrl points at — OPFS via the SW), registers zealScore, and
+    // reads each docset's full symbol set.
+    registry = await createRegistry(sqlite3, scoreFunction, { manifest });
 
-    // A docset that failed to open (corrupt .dsidx, not a real bundle, a read
+    // A docset that failed to open (corrupt docdb, a newer format, a read
     // error) was skipped so the rest still load — but the skip must be visible,
     // not a silent console.error. Surface it as a persistent banner.
     const loadNotice = loadErrorNotice(registry.loadErrors);
@@ -1513,7 +1392,7 @@ async function main() {
     buildRail();
     wireImport();
     wireCatalog();
-    el.content.innerHTML = renderWelcome(total, SUGGESTIONS, opfsBackend);
+    showHome();
 
     // Events
     let raf = 0;
@@ -1544,6 +1423,7 @@ async function main() {
     el.content.addEventListener('click', (e) => {
         const chip = e.target.closest('.chip');
         if (chip) { el.globalQ.value = chip.dataset.q; query(chip.dataset.q, 'global'); focusSearch(); }
+        if (e.target.closest('[data-browse]')) { e.stopPropagation(); openCatalog(); }
     });
     el.themeBtn.addEventListener('click', cycleTheme);
     applyTheme();   // sync the toggle's glyph/label with the persisted choice
@@ -1583,19 +1463,6 @@ async function main() {
     window.addEventListener('message', onFrameMessage);
 
     focusSearch();
-
-    // Now that search is live and the UI is interactive, stream the Documents/
-    // HTML into OPFS in the background. Until a given page lands, the SW serves
-    // it from the origin (sw.js fetchOriginDoc), so reading works throughout.
-    // Resumable + idempotent (per-docset/-file markers), so this is safe to fire
-    // and forget on every load.
-    if (deferDocSeed && opfsBackend) {
-        const { manifest, fetchBytes } = deferDocSeed;
-        opfs.seedDocuments(manifest, fetchBytes,
-            (m, dsidxBytes) => listBundleFiles(sqlite3, m, dsidxBytes))
-            .then(() => console.log('[zeal] document seed complete (offline-ready).'))
-            .catch((e) => console.warn('[zeal] background document seed:', e));
-    }
 }
 
 main().catch((e) => {

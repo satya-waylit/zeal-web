@@ -8,7 +8,7 @@
 // of a `console.error` the user never sees.
 //
 // Everything here is PURE (no DOM, no globals beyond feature probes), so it is
-// unit-tested under node (failures.test.mjs) the way fuzzy/docpack/feeds are.
+// unit-tested under node (failures.test.mjs) the way fuzzy/docdb are.
 // app.js owns the rendering (showFatal / addBanner / toast); this owns the words.
 
 // ── Capability probes ─────────────────────────────────────────────────────────
@@ -43,7 +43,7 @@ export function isCorruptIndexError(e) {
         .test(e.message || '');
 }
 
-// Map an import / feed-install failure to one short, actionable sentence. These
+// Map an import failure to one short, actionable sentence. These
 // surface as an error toast; keep them to a single line a user can act on.
 export function importErrorMessage(e) {
     if (isQuotaError(e)) {
@@ -54,7 +54,7 @@ export function importErrorMessage(e) {
         return msg || 'That doesn’t look like a .docset bundle.';
     }
     if (/network|fetch|Failed to fetch|load failed|CORS/i.test(msg)) {
-        return `${msg} — check the feed URL / download settings.`;
+        return `${msg} — check your connection and try again.`;
     }
     return msg || 'Import failed.';
 }
@@ -85,7 +85,7 @@ export function classifyBootError(e, caps = {}) {
 }
 
 // The persistent banner shown when the offline/storage backend is unavailable
-// but the app can still run read-only against the built-in docsets. `caps` is a
+// and the app runs with nothing installed. `caps` is a
 // snapshot of what the environment offers; returns {title, detail} or null when
 // everything needed is present (so the caller can `const n = degradedNotice(...);
 // if (n) addBanner(n)`). `swSupported` distinguishes "no Service Worker API" from
@@ -106,7 +106,7 @@ export function degradedNotice(caps = {}) {
     }
     return {
         title: 'Limited mode',
-        detail: `${detail} You can search the built-in docsets, but importing and offline use are disabled.`,
+        detail: `${detail} Docs can’t be installed here, so importing and offline use are disabled.`,
     };
 }
 

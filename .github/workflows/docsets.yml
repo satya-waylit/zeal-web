@@ -1,0 +1,73 @@
+name: docsets
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Build only this doc (recipe name from pipeline/docs.json)'
+        required: false
+        type: string
+concurrency:
+  group: docsets
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  # Publishing to R2 is a deployment: the R2 secrets live in the `release` environment, which
+  # only main can deploy to. The first step fails the run, naming what is missing, until they
+  # are set.
+  build:
+    name: build and publish
+    environment:
+      name: release
+      url: ${{ vars.CATALOG_URL }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Check R2 secrets
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        shell: bash
+        run: |
+          missing=()
+          for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Not set in the release environment: ${missing[*]}"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # DevDocs' scrapers run in the step that holds the R2 write keys, so it is pinned to a
+      # reviewed commit. Renovate proposes the newest main commit weekly (renovate.json).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: freeCodeCamp/devdocs
+          ref: e33afec6f2e68eb8af5533f2df2c7b2a308ee650 # main
+          path: devdocs
+          persist-credentials: false
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        with:
+          working-directory: devdocs
+          bundler-cache: true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build and publish docsets
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ARCHIVE_BUCKET: ${{ secrets.R2_ARCHIVE_BUCKET }}
+          ONLY: ${{ inputs.only }}
+        run: pnpm run pipeline:build -- --devdocs devdocs ${ONLY:+--only "$ONLY"}

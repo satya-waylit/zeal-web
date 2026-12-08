@@ -4,14 +4,13 @@
 // Builds web/tests/fixtures/Fixture.docset.zip — a tiny but REAL Dash-format
 // .docset (Info.plist + a dash-schema docSet.dsidx + a Documents/ page) packed
 // into a .zip the app's own import.mjs::parseZip can read. The import spec drops
-// this onto #docsetZip and asserts the whole FS-import → docpack → OPFS → live
+// this onto #docsetZip and asserts the whole FS-import → docdb → OPFS → live
 // search path works. We zip with STORED entries (compression method 0) so no
 // deflate dependency is needed; parseZip supports both stored and deflate.
 //
 //   node web/tests/fixtures/make-fixture-docset.mjs
 
 import { DatabaseSync } from 'node:sqlite';
-import { gzipSync } from 'node:zlib';
 import { writeFileSync, readFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -25,7 +24,7 @@ const BUNDLE = 'Fixture.docset';
 // A distinctive symbol name (zealFixtureWidget) the shipped docsets never carry,
 // so the import spec can prove the NEW docset's rows entered search. `symbol`
 // lets the feed fixture below use its own distinct marker (zealFeedWidget).
-function buildDsidx(symbol = 'zealFixtureWidget') {
+function buildDsidx(symbol = 'zealFixtureWidget', extraRows = []) {
     const tmp = mkdtempSync(join(tmpdir(), 'zeal-fixture-'));
     const path = join(tmp, 'docSet.dsidx');
     const db = new DatabaseSync(path);
@@ -35,10 +34,11 @@ function buildDsidx(symbol = 'zealFixtureWidget') {
         [symbol, 'Class', 'fixture.html'],
         [`${symbol}.render`, 'Method', 'fixture.html'],
         [`${symbol}Constant`, 'Constant', 'fixture.html'],
+        ...extraRows,
     ];
     const ins = db.prepare('INSERT INTO searchIndex(name, type, path, fragment) VALUES (?,?,?,?)');
     db.exec('BEGIN');
-    for (const [name, type, p] of rows) ins.run(name, type, p, null);
+    for (const [name, type, p, frag = null] of rows) ins.run(name, type, p, frag);
     db.exec('COMMIT');
     db.exec('CREATE INDEX idx_name ON searchIndex (name COLLATE NOCASE);');
     db.close();
@@ -70,7 +70,8 @@ const FIXTURE_HTML = `<!doctype html>
 <body>
   <h1>zealFixtureWidget</h1>
   <p>An imported fixture symbol. If you can read this in the reader pane, the
-     FS-import → docpack → OPFS → packed-reader path all work.</p>
+     FS-import → docdb → OPFS → reader path all work.</p>
+  <p><a id="to-part-a" href="second.html#part-a">Part A of the second page</a></p>
   <script>
     // Minimal theme bridge (matches the host<->frame contract in app.js).
     addEventListener('message', (e) => {
@@ -82,6 +83,31 @@ const FIXTURE_HTML = `<!doctype html>
 </body>
 </html>
 `;
+
+// A second page holding TWO indexed entries, told apart only by their fragment
+// (the shape real docsets use: many symbols per page). fixture.html links to the
+// FIRST one by `second.html#part-a`, so following that link must open that
+// entry — not whichever row happens to share the path.
+const SECOND_HTML = `<!doctype html>
+<html data-theme="light">
+<head><meta charset="utf-8"><link rel="stylesheet" href="_doc.css"></head>
+<body>
+  <h2 id="part-a">zealFixturePartA</h2>
+  <p>The first anchored entry on the second page.</p>
+  <div style="height:2000px"></div>
+  <h2 id="part-b">zealFixturePartB</h2>
+  <p>The second anchored entry on the second page.</p>
+</body>
+</html>
+`;
+
+// Extra index rows for the import fixture: the two anchored entries above, and
+// one whose page the bundle does NOT ship (the reader's missing-page path).
+const FIXTURE_EXTRA_ROWS = [
+    ['zealFixturePartA', 'Section', 'second.html', 'part-a'],
+    ['zealFixturePartB', 'Section', 'second.html', 'part-b'],
+    ['zealFixtureMissing', 'Class', 'missing.html'],
+];
 
 // ── 2. A minimal ZIP writer (stored entries, correct CRC32) ────────────────────
 const CRC_TABLE = (() => {
@@ -161,66 +187,18 @@ function zip(files) {
     return Buffer.concat([...locals, cdBuf, eocd]);
 }
 
-// ── 3a. A minimal ustar TAR writer (for the feed-download .tgz fixture) ─────────
-// The catalog/feed path (feeds.mjs) downloads a gzipped tar, so the catalog spec
-// needs a real .tgz to serve via page.route. ustar header + checksum, one file
-// per 512-aligned data block, terminated by two zero blocks.
-function tarHeader(name, size, type = '0') {
-    const h = Buffer.alloc(512);
-    const put = (s, off, len) => h.write(s, off, len, 'utf8');
-    put(name, 0, 100);
-    put('0000644\0', 100, 8); put('0000000\0', 108, 8); put('0000000\0', 116, 8);
-    put(size.toString(8).padStart(11, '0') + '\0', 124, 12);
-    put('00000000000\0', 136, 12);
-    h.write('        ', 148, 8, 'utf8');           // checksum field = spaces while summing
-    h.write(type, 156, 1, 'utf8');
-    put('ustar\0', 257, 6); put('00', 263, 2);
-    let sum = 0; for (let i = 0; i < 512; i++) sum += h[i];
-    h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'utf8');
-    return h;
-}
-function tar(files) {
-    const blocks = [];
-    for (const { name, data } of files) {
-        blocks.push(tarHeader(name, data.length));
-        const padded = Buffer.alloc(Math.ceil(data.length / 512) * 512);
-        Buffer.from(data).copy(padded);
-        blocks.push(padded);
-    }
-    blocks.push(Buffer.alloc(1024));               // two zero blocks = end of archive
-    return Buffer.concat(blocks);
-}
-
 // ── 3. Assemble + write ────────────────────────────────────────────────────────
 const enc = new TextEncoder();
-const dsidx = buildDsidx();
+const dsidx = buildDsidx('zealFixtureWidget', FIXTURE_EXTRA_ROWS);
 const files = [
     { name: `${BUNDLE}/Contents/Info.plist`, data: enc.encode(INFO_PLIST) },
     { name: `${BUNDLE}/Contents/Resources/docSet.dsidx`, data: dsidx },
     { name: `${BUNDLE}/Contents/Resources/Documents/_doc.css`, data: enc.encode(DOC_CSS) },
     { name: `${BUNDLE}/Contents/Resources/Documents/fixture.html`, data: enc.encode(FIXTURE_HTML) },
+    { name: `${BUNDLE}/Contents/Resources/Documents/second.html`, data: enc.encode(SECOND_HTML) },
 ];
 
 rmSync(OUT, { force: true });
 writeFileSync(OUT, zip(files));
 console.log(`Wrote ${OUT} (${files.length} entries, dsidx ${dsidx.length} bytes)`);
 
-// The feed/catalog fixture: a .tgz with its own identity + symbol (zealFeedWidget)
-// so the catalog spec can prove a *downloaded* docset installs and is searchable.
-const FEED_OUT = join(here, 'Feed.docset.tgz');
-const FEED_BUNDLE = 'Feed.docset';
-const FEED_PLIST = INFO_PLIST
-    .replace('zeal-fixture', 'zeal-feed')
-    .replace('Fixture Docs', 'Feed Docs')
-    .replace('DocSetPlatformFamily</key><string>fixture', 'DocSetPlatformFamily</key><string>feed');
-const feedDsidx = buildDsidx('zealFeedWidget');
-const feedFiles = [
-    { name: `${FEED_BUNDLE}/Contents/Info.plist`, data: enc.encode(FEED_PLIST) },
-    { name: `${FEED_BUNDLE}/Contents/Resources/docSet.dsidx`, data: feedDsidx },
-    { name: `${FEED_BUNDLE}/Contents/Resources/Documents/_doc.css`, data: enc.encode(DOC_CSS) },
-    { name: `${FEED_BUNDLE}/Contents/Resources/Documents/fixture.html`,
-      data: enc.encode(FIXTURE_HTML.replace(/zealFixtureWidget/g, 'zealFeedWidget')) },
-];
-rmSync(FEED_OUT, { force: true });
-writeFileSync(FEED_OUT, gzipSync(tar(feedFiles)));
-console.log(`Wrote ${FEED_OUT} (${feedFiles.length} entries, dsidx ${feedDsidx.length} bytes)`);

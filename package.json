@@ -2,18 +2,23 @@
   "name": "zeal-web-spike",
   "private": true,
   "license": "MIT",
+  "packageManager": "pnpm@12.26.0",
   "type": "module",
   "scripts": {
-    "test:unit": "node fuzzy.test.mjs && node web/docpack.test.mjs && node web/feeds.test.mjs && node --test web/tarix.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs",
+    "test:unit": "node fuzzy.test.mjs && node web/docdb.test.mjs && node web/catalog.test.mjs && node web/docset-convert.test.mjs && node web/import.test.mjs && node pipeline/test/sphinx-inventory.test.mjs && node pipeline/test/devdocs-to-docdb.test.mjs && node pipeline/test/versions.test.mjs && node pipeline/test/catalog.test.mjs && node pipeline/test/build.test.mjs && node pipeline/test/seam.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs && node deploy/build-site.test.mjs",
+    "pipeline:build": "node pipeline/build.mjs",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
-    "test:fixtures": "node web/tests/fixtures/make-fixture-docset.mjs",
-    "pretest:e2e": "node web/tests/fixtures/make-fixture-docset.mjs"
+    "test:fixtures": "node web/tests/fixtures/make-fixture-docset.mjs && node make-bundles.mjs && node web/tests/fixtures/make-catalog-fixtures.mjs",
+    "pretest:e2e": "node web/tests/fixtures/make-fixture-docset.mjs && node make-bundles.mjs && node web/tests/fixtures/make-catalog-fixtures.mjs",
+    "build:site": "node deploy/build-site.mjs"
   },
   "dependencies": {
     "@sqlite.org/sqlite-wasm": "3.53.0-build1"
   },
   "devDependencies": {
-    "@playwright/test": "1.60.0"
+    "@aws-sdk/client-s3": "^3.1185.0",
+    "@playwright/test": "1.60.0",
+    "wrangler": "4.171.0"
   }
 }

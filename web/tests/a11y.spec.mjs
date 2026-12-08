@@ -9,9 +9,9 @@
 // and that a refactor could silently break.
 
 import { test, expect } from '@playwright/test';
-import { bootApp, search } from './helpers.mjs';
+import { installFixtures, search } from './helpers.mjs';
 
-test.beforeEach(async ({ page }) => { await bootApp(page); });
+test.beforeEach(async ({ page }) => { await installFixtures(page); });
 
 test('the search field is a combobox that owns the result listbox', async ({ page }) => {
     const q = page.locator('#q');
@@ -84,12 +84,17 @@ test('the catalog dialog traps focus and restores it on close', async ({ page })
     await expect(trigger).toBeFocused();
 });
 
-test('the add-docset menu trigger reflects its expanded state', async ({ page }) => {
-    const add = page.locator('#addDocset');
-    await expect(add).toHaveAttribute('aria-haspopup', 'true');
+// The old add-docset menu became the "Get & manage" button, which opens the
+// catalog dialog: it announces the dialog it controls and whether it is open.
+test('the catalog dialog trigger reflects its expanded state', async ({ page }) => {
+    const add = page.locator('#getDocsets');
+    await expect(add).toHaveAttribute('aria-haspopup', 'dialog');
+    await expect(add).toHaveAttribute('aria-controls', 'catalog');
     await expect(add).toHaveAttribute('aria-expanded', 'false');
     await add.click();
+    await expect(page.locator('#catalog')).toBeVisible();
     await expect(add).toHaveAttribute('aria-expanded', 'true');
     await page.keyboard.press('Escape');
+    await expect(page.locator('#catalog')).toBeHidden();
     await expect(add).toHaveAttribute('aria-expanded', 'false');
 });

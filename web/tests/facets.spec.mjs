@@ -5,9 +5,9 @@
 // filtered down in the UI).
 
 import { test, expect } from '@playwright/test';
-import { bootApp, search } from './helpers.mjs';
+import { installFixtures, search } from './helpers.mjs';
 
-test.beforeEach(async ({ page }) => { await bootApp(page); });
+test.beforeEach(async ({ page }) => { await installFixtures(page); });
 
 test('clicking a docset facet filters browse results to that docset', async ({ page }) => {
     const bash = page.locator('#docsetList .rail-item', { hasText: 'Bash' });

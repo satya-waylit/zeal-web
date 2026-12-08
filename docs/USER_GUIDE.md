@@ -3,7 +3,7 @@
 
 # Zeal Web — User Guide
 
-Zeal Web is an **offline documentation browser**. It keeps a personal library of programming docsets on your own device and searches them instantly — no network, no accounts, nothing leaves your machine.
+Zeal Web is an **offline documentation browser**. It keeps a personal library of programming docs on your own device and searches them instantly — no network, no accounts, nothing leaves your machine.
 
 ![The Zeal Web welcome screen: docset rail on the left, search in the middle, reading pane on the right](img/01-welcome.png)
 
@@ -17,7 +17,7 @@ Zeal Web is an **offline documentation browser**. It keeps a personal library of
 4. [Reading a page](#4-reading-a-page)
 5. [Filtering and browsing](#5-filtering-and-browsing)
 6. [Light & dark theme](#6-light--dark-theme)
-7. [**Getting new docsets**](#7-getting-new-docsets)
+7. [**Adding docs**](#7-adding-docs)
 8. [Working offline & installing the app](#8-working-offline--installing-the-app)
 9. [Keyboard shortcuts](#9-keyboard-shortcuts)
 10. [Troubleshooting](#10-troubleshooting)
@@ -26,7 +26,7 @@ Zeal Web is an **offline documentation browser**. It keeps a personal library of
 
 ## 1. Getting started
 
-Open Zeal Web in your browser. The first time it loads, it sets up a small local library and a few sample docsets (Bash, Lua, Redis) so you have something to search right away. After that first load it works **completely offline** — you can disconnect from the network and everything still works.
+Open Zeal Web in your browser. It starts **empty**: the app doesn't come with any docs, so click **Browse docs** (or **Get & manage** at the top of the left rail) and add the ones you want — see [Adding docs](#7-adding-docs). Once a doc is added it works **completely offline** — you can disconnect from the network and everything still works.
 
 The status line in the top-right always tells you the size of your library and that you're offline-ready, e.g. `116 symbols · 3 docsets · offline`.
 
@@ -55,7 +55,7 @@ Type in the search box and results appear as you go. Search is **fuzzy**: you do
 ![Searching for "expire" — one result selected, its page open on the right](img/02-search.png)
 
 - Each result shows a **type sigil** (the little lettered badge), the symbol name, its **type**, and which **docset** it came from.
-- Results are merged and ranked across *all* your docsets at once.
+- Results are merged and ranked across *all* the docs you've added at once. When you've added several versions of the same doc (say, Django 5.2 and 4.2), each result shows a small **version badge**.
 - Use <kbd>↑</kbd>/<kbd>↓</kbd> to move through results — the reading pane follows your selection automatically. Press <kbd>Enter</kbd> to open, or just click.
 
 > **Tip:** scope a search to one docset or type by clicking it in the left rail first (see [Filtering](#5-filtering-and-browsing)).
@@ -64,7 +64,7 @@ Type in the search box and results appear as you go. Search is **fuzzy**: you do
 
 ## 4. Reading a page
 
-Selecting a result opens its real documentation page in the reading pane. Above the page, a slim header shows the trail — **docset / type / symbol** — and an **open-raw** button (`↗`) that opens the bare page in a new browser tab.
+Selecting a result opens its documentation page in the reading pane. Above the page, a slim header shows the trail — **docset / type / symbol**.
 
 Inside a page you can:
 
@@ -91,45 +91,39 @@ Click the **◐** button in the top-right to switch between light and dark. Zeal
 
 ---
 
-## 7. Getting new docsets
+## 7. Adding docs
 
-Zeal Web reads the standard **Dash docset** format (the same `.docset` bundles used by Dash and the desktop Zeal app), so there's a large catalogue you can pull from. Adding one is a two-step process: **download a docset**, then **import its folder** into Zeal Web.
+Click **Browse docs** on the empty screen, or **Get & manage** at the top of the left rail, to open the docs dialog. There are two ways to add docs: from the **catalog**, or from a **local file**.
 
-### Step 1 — Download a docset
+> **If you used an older version of Zeal Web:** docsets you installed before this update were **cleared** — the app now stores docs in a new format. You'll see a notice the first time you open it. Nothing is broken; just **add the docs you want again** (re-enable them) from the catalog, or re-import your own files.
 
-Docsets are distributed as `.docset` bundles, usually inside a compressed `.tgz` (or `.tar.gz`) archive. Good sources:
+### From the catalog
 
-- **Kapeli's docset catalogue** — <https://kapeli.com/docsets> (the official library: languages, frameworks, and standard libraries).
-- **Dash User Contributions** — <https://github.com/Kapeli/Dash-User-Contributions> (community-maintained docsets).
+The catalog lists each doc once — Python, Django, Celery, htmx, and more — with a row of **version chips** beside it (for example `5.2`, `5.1`, `4.2`).
 
-Any Dash-format docset works, whether it uses the classic *Dash* index or the Apple *Core Data (ZDash)* index — Zeal Web handles both automatically.
+- **Click a chip to add that version.** The doc downloads once and is searchable right away, with no reload. Each chip shows the **download size** before you click, so you know what you're getting.
+- **Click an added (highlighted) chip to remove that version.**
+- You can add several versions of the same doc. Search covers every version you've added, and each is its own entry in the left rail, named like *Django 5.2*.
+- **Updates are never automatic.** When a version has been republished with fixes, its chip shows an **update dot** and the doc gets an **Update** button. The copy you have keeps working until you choose to update.
+- **Storage warning.** Before a download, Zeal Web checks that your device has room. If it doesn't, it tells you instead of failing partway, and you can remove a version you no longer need to free space. The dialog also shows how much storage Zeal Web is using.
+- An **Installed** section lists everything you've added, including your own imported files, each with a Remove button.
+- If the catalog can't be reached, the dialog says so and offers **Retry**. Docs you've already added keep working, and local import still works.
 
-### Step 2 — Unpack it
+### From a local file
 
-If you downloaded a `.tgz`/`.tar.gz`, **extract it** first. You should end up with a folder named like **`Python.docset`** (it contains a `Contents` folder inside). That `*.docset` **folder** is what you'll import.
+If you already have a Dash/Zeal **`.docset`**, you can add it yourself. Open **Get & manage**, then under **Add from local files**:
 
-### Step 3 — Import it into Zeal Web
+- **Add folder…** — pick an unpacked `.docset` folder (or a folder that contains one).
+- **Add .zip file…** — pick a zipped `.docset`. You can also **drop a zipped `.docset` onto the left rail**.
 
-In the left rail, click the **`+`** button next to **DOCSETS**:
-
-![The "+" Add-docset button highlighted at the top of the Docsets rail](img/03-add-docset.png)
-
-Then pick the unpacked **`*.docset` folder** from your disk. Zeal Web copies it into its local library and the new docset appears **immediately** in the rail and in search — no reload needed. It's stored on your device, so it stays available the next time you open Zeal, fully offline.
+Zeal Web converts it into its own format on your device and it appears right away in the rail and in search. Both kinds of Dash index (the classic *Dash* index and the Apple *Core Data / ZDash* index) work. Everything is read **locally** — nothing is uploaded anywhere.
 
 > **Which folder do I choose?** Select the folder that *ends in* `.docset` (e.g. `Python.docset`) — or a folder that contains one. If Zeal can't find a docset inside what you picked, it'll tell you.
 
-### Browser support for import
-
-| Browser | How importing works |
-|---------|---------------------|
+| Browser | How folder import works |
+|---------|-------------------------|
 | **Chrome / Edge / Opera** | A native folder picker opens — choose the `.docset` folder. |
-| **Firefox / Safari** | A folder-upload dialog opens instead — choose the same `.docset` folder; Zeal reads its files directly. |
-
-In every case the files are read **locally** — nothing is uploaded anywhere.
-
-### What about automatic downloads?
-
-Downloading docsets *from inside the app* (browse a feed → click Install) is a feature of the upcoming **desktop version** of Zeal Web. In the browser, the manual download-and-import flow above is the way to add docsets today. (This is a browser security limitation, not a missing feature — web pages can't fetch arbitrary docset servers directly.)
+| **Firefox / Safari** | A folder-upload dialog opens instead — choose the same `.docset` folder. The **.zip** option works the same everywhere. |
 
 ---
 
@@ -137,7 +131,7 @@ Downloading docsets *from inside the app* (browse a feed → click Install) is a
 
 Zeal Web is a **Progressive Web App (PWA)**:
 
-- **Offline-first.** After the first load, the app and all your imported docsets live on your device. Searching and reading work with no network at all.
+- **Offline-first.** After a doc is added, the app and all your docs live on your device. Searching and reading work with no network at all.
 - **Install it.** In Chrome/Edge, use the **install icon** in the address bar (or the browser menu → *Install Zeal Web*) to run it in its own window, like a native app. It still updates itself when you're online.
 - **Private.** Your library and your searches never leave your machine.
 
@@ -158,15 +152,23 @@ Zeal Web is a **Progressive Web App (PWA)**:
 
 **"Nothing happens when I click +, or I can't pick a folder."**
 
-On Firefox/Safari the picker is a *folder upload* dialog rather than a native directory chooser — select your `.docset` folder there. Make sure you're choosing a folder, not a single file.
+On Firefox/Safari the picker is a *folder upload* dialog rather than a native directory chooser — select your `.docset` folder there, or use **Add .zip file…** instead. Make sure you're choosing a folder (or a zip), not some other single file.
+
+**"The catalog says it can't be reached."**
+
+You may be offline, or the catalog may be temporarily unavailable. Press **Retry** later. Docs you've already added keep working, and local import doesn't need the catalog.
+
+**"It says there isn't enough storage."**
+
+Your device is short on room for that download. Remove a version you don't use (in the dialog's **Installed** section), then try again. Installing the app (§8) also makes the browser less likely to evict your data.
 
 **"It says it couldn't find a docset."**
 
-You probably selected the wrong folder or a still-compressed archive. Extract the `.tgz`/`.tar.gz` first, then pick the resulting `*.docset` folder (the one that contains a `Contents` folder).
+You probably selected the wrong folder. Pick the `*.docset` folder (the one that contains a `Contents` folder), or a `.zip` of it. A `.tgz`/`.tar.gz` archive has to be unpacked first.
 
-**"My imported docset disappeared."**
+**"My docs disappeared."**
 
-Imported docsets are stored in your browser's local storage for this site. They persist across reloads, but clearing site data / browsing history for Zeal Web will remove them — you'd re-import to get them back. For long-term storage, install the app (§8); the browser is then less likely to evict its data.
+Docs are stored in your browser's local storage for this site. They persist across reloads, but clearing site data / browsing history for Zeal Web will remove them — you'd add them again from the catalog or re-import your files. If you saw a notice that your installed docs were cleared by an update, that's the one-time change to the new format: add them again from the catalog. For long-term storage, install the app (§8); the browser is then less likely to evict its data.
 
 **"Search feels slow on a huge docset."**
 
@@ -174,4 +176,4 @@ Very large docsets (tens of thousands of symbols) are heavier to scan. Typing a 
 
 **A page looks unstyled or oddly themed.**
 
-Some third-party docsets ship their own CSS that doesn't follow Zeal's light/dark theme. The content is still correct; use the **open-raw** (`↗`) button to view the page in a normal tab if you prefer the docset's native styling.
+Some docsets you import yourself ship their own CSS that doesn't follow Zeal's light/dark theme. The content is still correct.

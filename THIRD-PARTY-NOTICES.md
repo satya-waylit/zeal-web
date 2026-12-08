@@ -23,20 +23,32 @@ property of its respective authors and is used under its own license.
 The app ships **no web fonts** — text renders in the reader's platform-native
 font stacks (`--font-sans` / `--font-mono` in `web/styles.css`).
 
+## Build-time tool (not shipped)
+
+- **DevDocs** (https://github.com/freeCodeCamp/devdocs) — its scrapers are run in CI
+  by the docs pipeline (`pipeline/`) to turn upstream documentation into the docs we
+  publish. DevDocs is a tool: none of its code is included in or shipped with the
+  app, and our overlay scrapers (`pipeline/overlay/`) are new files written against
+  its public scraper API.
+  - Copyright (c) Thibaut Courouble and other contributors (freeCodeCamp/devdocs)
+  - License: MPL-2.0
+- **Documentation content.** Each published doc file carries its own upstream
+  attribution and license, taken from the attribution block DevDocs places on its
+  pages. The text of each doc belongs to its authors and is distributed under its own
+  license; check the attribution inside a doc before redistributing it.
+
 ## Runtime / build dependencies
 
 - **`@sqlite.org/sqlite-wasm`** — see above.
-- **`tar`** (Electron shell) — archive extraction in the desktop main process.
-  - License: ISC
-- **`@playwright/test`** / **Electron** — development and end-to-end testing only;
-  not redistributed as part of the app.
+- **`@aws-sdk/client-s3`** (pipeline only, CI upload to R2) — Apache-2.0; not part of
+  the app.
+- **`@playwright/test`** — development and end-to-end testing only; not
+  redistributed as part of the app.
 
 ## Format interoperability (no third-party code)
 
-Zeal Web reads the **Dash / Zeal `.docset` bundle format**, the **Dash docset
-feed format** (XML/JSON), and the **tarix** partial-extract archive format. These
-are data-format interoperability targets: this project implements readers for
-those formats from their on-disk/on-wire structure. No code from Dash, from the
-Zeal application (https://github.com/zealdocs/zeal), or from the tarix tool
-(https://github.com/fastcat/tarix, GPL-2.0) is included in or derived into this
-project.
+Zeal Web reads the **Dash / Zeal `.docset` bundle format** (including the Apple Core
+Data "ZDash" index variant) for local import. This is a data-format interoperability
+target: the project implements a reader for that format from its on-disk structure.
+No code from Dash or from the Zeal application (https://github.com/zealdocs/zeal) is
+included in or derived into this project.

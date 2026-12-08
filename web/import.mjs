@@ -7,7 +7,7 @@
 // name), and hand the result to the caller as { meta, entries } where each entry
 // is { relPath, data } with relPath in the SAME bundle-relative shape the OPFS
 // layout + Service Worker expect (Contents/Resources/...). The caller writes it
-// into OPFS via opfs.importDocset + opfs.writeFile and registers it live. This
+// to docset-convert.mjs + opfs.installDocDb and registers it live. This
 // module does NO OPFS writing and NO registry mutation — it is pure picker +
 // traversal + parsing, so it stays testable and the storage contract stays in
 // opfs.mjs (see its writeFile docs).
@@ -141,13 +141,24 @@ function slugify(s) {
 
 // Deterministic brand hue from the id: real third-party docsets ship no brand
 // color, but the rail dot + selected-row edge need one. Hash the id to a hue and
-// emit a pleasant HSL so each docset still has a stable, distinct identity color.
+// emit a pleasant colour (HSL 62% / 46%) as #rrggbb, so each docset still has a
+// stable, distinct identity colour that registry.safeColor accepts (hex only).
 // (If the bundle's own meta.json already carries a color, the caller keeps it.)
 export function colorForId(id) {
     let h = 0;
     for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-    const hue = h % 360;
-    return `hsl(${hue}, 62%, 46%)`;
+    return hslToHex(h % 360, 0.62, 0.46);
+}
+
+// HSL (hue in degrees, s and l in 0..1) to #rrggbb.
+function hslToHex(hue, s, l) {
+    const a = s * Math.min(l, 1 - l);
+    const ch = (n) => {
+        const k = (n + hue / 30) % 12;
+        const v = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+        return Math.round(v * 255).toString(16).padStart(2, '0');
+    };
+    return `#${ch(0)}${ch(8)}${ch(4)}`;
 }
 
 // Ensure a unique id given a set of ids already in use. If `id` collides, suffix
@@ -225,7 +236,7 @@ function deriveMeta(bundleName, metaJson, plist) {
 // derive metadata, and read every file UNDER the bundle root into
 // { relPath, data } entries with relPaths matching the OPFS/SW layout. Returns
 //   { meta, entries, icon }  — meta is the finalized index.json/meta.json entry
-//   (with a unique, color-filled id), entries feed opfs.importDocset, icon is an
+//   (with a unique, color-filled id), entries feed docsetToDocDb, icon is an
 //   optional { relPath, data } for icon.png if the bundle carried one.
 // `existingIds` (Set) resolves id collisions; `onProgress({done,total,bytes})`
 // reports read progress so the UI doesn't look frozen on a big docset. Throws a
@@ -256,7 +267,7 @@ export async function collectFromFiles(files, { existingIds = new Set(), onProgr
 
     // Collect the bundle files into { relPath, data }. Skip nothing under the
     // root EXCEPT a pre-existing meta.json (we write a normalized one ourselves
-    // via importDocset, so shipping the raw one would be redundant/inconsistent).
+    // in the manifest, so shipping the raw one would be redundant/inconsistent).
     // Read lazily + yield periodically so a huge docset doesn't block the UI.
     const entries = [];
     let icon = null;

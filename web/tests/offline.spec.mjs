@@ -7,12 +7,12 @@
 // whole module graph is fetched BEFORE the SW controls the page — app.js is what
 // registers it — so anything not precached never enters the cache at all. The
 // next load without a server then 504s ("Offline and not cached") and the app
-// hangs at "loading…". That is exactly how `tarix.mjs` and `vendor/indexed-tar.mjs`
-// went missing from SHELL, and it is what this spec locks down (SPEC §8.3).
+// hangs at "loading…". That is how modules once went missing from SHELL, and it
+// is what this spec locks down (SPEC §8.3).
 //
-// Shape: boot against a private server on its own port, wait for the background
-// document seed to finish (offline-ready), kill the server, then reload and drive
-// the real app — boot, search, read a docset page out of OPFS.
+// Shape: boot against a private server on its own port, install the fixture
+// docdbs into OPFS, kill the server, then reload and drive the real app — boot,
+// search, read a docset page out of OPFS.
 //
 // It runs on its own port so killing the server cannot disturb the suite's shared
 // webServer, and in its own browser context so OPFS/cache state is isolated.
@@ -21,7 +21,7 @@ import { test, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { search, results } from './helpers.mjs';
+import { installFixtures, search, results } from './helpers.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..');
@@ -29,8 +29,8 @@ const REPO = join(HERE, '..', '..');
 const PORT = Number(process.env.OFFLINE_PORT || 8097);
 const ORIGIN = `http://localhost:${PORT}`;
 
-// Seeding ~8 MB of documents into OPFS and then re-booting twice needs more than
-// the suite's default 30s.
+// Booting, installing, and re-booting offline needs more than the suite's
+// default 30s.
 test.setTimeout(150_000);
 
 const alive = () => fetch(ORIGIN).then(() => true).catch(() => false);
@@ -65,17 +65,10 @@ test('boots, searches and reads with the origin gone (no server)', async ({ brow
     try {
         const page = await context.newPage();
 
-        // ── Phase 1: server up. Boot, then wait for the document seed to report
-        // itself offline-ready (app.js logs it when seedDocuments resolves).
-        const offlineReady = new Promise((resolve) => {
-            page.on('console', (m) => {
-                if (m.text().includes('document seed complete')) resolve(true);
-            });
-        });
-        await page.goto('/');
-        await expect(page.locator('#q')).toBeEnabled({ timeout: 30_000 });
-        expect(await Promise.race([offlineReady, sleep(90_000)]),
-            'background document seed should complete').toBe(true);
+        // ── Phase 1: server up. Boot and install the fixture docdbs into OPFS —
+        // after that, everything a docset needs lives in one OPFS file.
+        await installFixtures(page);
+        await expect(page.locator('#docsetList .rail-item')).toHaveCount(3);
 
         // ── Kill it. From here on there is nothing listening on the port.
         await stopServer(server);
@@ -110,11 +103,11 @@ test('boots, searches and reads with the origin gone (no server)', async ({ brow
             return Boolean(navigator.serviceWorker.controller);
         })).toBe(true);
 
-        // Search: sqlite-wasm + zealScore over the .dsidx read back out of OPFS.
+        // Search: sqlite-wasm + zealScore over the docdb read back out of OPFS.
         await search(page, 'printf');
         await expect(results(page).first()).toBeVisible();
 
-        // Read: the docset's real HTML, served from OPFS by the SW.
+        // Read: the page out of the docdb (fetched from OPFS through the SW).
         await results(page).first().click();
         await expect(page.frameLocator('.reader-frame').locator('body')).toContainText(/\S/);
 

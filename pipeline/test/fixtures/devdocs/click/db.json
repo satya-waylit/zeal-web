@@ -1,0 +1,6 @@
+{
+"index": "<h1>Click</h1><p>See <a href=\"api#click.command\">command</a>, <a href=\"guide/options\">options</a>, <a href=\"https://example.com/x\">ext</a>.</p><div class=\"_attribution\"><p class=\"_attribution-p\">&copy; 2014 Pallets<br>Licensed under the BSD 3-clause License.</p></div>",
+"api": "<h1>API</h1><h3 id=\"click.command\">click.command</h3><p>Decorator.</p><div class=\"_attribution\"><p class=\"_attribution-p\">&copy; 2014 Pallets</p></div>",
+"guide/options": "<h1>Options</h1><p>Libs <a href=\"../chart.js#x\">chart</a>, <a href=\"../_images/x.png\">img</a>. Back to <a href=\"../api#click.command\">the API</a>, <a href=\"#top\">top</a>, <a href=\"/abs\">abs</a>, <a href=\"../api.html\">done</a>, <a href=\"mailto:a@b.c\">mail</a>.</p><div class=\"_attribution\"><p class=\"_attribution-p\">&copy; 2014 Pallets</p></div>",
+"chart.js": "<h1>chart.js</h1><div class=\"_attribution\"><p class=\"_attribution-p\">&copy; 2014 Pallets</p></div>"
+}

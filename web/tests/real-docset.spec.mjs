@@ -31,24 +31,24 @@ test.beforeEach(() => {
     test.skip(!ZIP, 'Django.docset.zip not present — drop a real Django docset zip to run this.');
 });
 
-// 9 MB inflate + 1,386 files into the SQLite pack + a 5.6k-symbol index takes
+// 9 MB inflate + 1,386 files into the docdb + a 5.6k-symbol index takes
 // noticeably longer than a generated fixture.
 test.describe('real Django docset', () => {
     test.setTimeout(120_000);
 
     test('imports, searches, and renders a real third-party docset', async ({ page }) => {
         await bootApp(page);
-        await expect(page.locator('#docsetList .rail-item')).toHaveCount(3);
+        await expect(page.locator('#docsetList .rail-item')).toHaveCount(0);
 
         await page.setInputFiles('#docsetZip', ZIP);
         await expect(page.locator('#toast')).toContainText(/Imported Django/, { timeout: 90_000 });
 
         // Identity from Contents/Info.plist (CFBundleName "Django"); the WAL-mode
         // .dsidx with its pre-existing searchIndex VIEW loaded and merged.
-        await expect(page.locator('#docsetList .rail-item')).toHaveCount(4);
+        await expect(page.locator('#docsetList .rail-item')).toHaveCount(1);
         await expect(page.locator('#docsetList')).toContainText('Django');
-        // 5,621 Django symbols joined the seeded ~5k — the rail count proves the
-        // ZDash view yielded rows (not 0).
+        // 5,621 Django symbols — the rail count proves the ZDash view yielded
+        // rows (not 0) when the bundle was converted to a docdb.
         const djangoCount = await page.locator('#docsetList .rail-item', { hasText: 'Django' })
             .locator('.count').textContent();
         expect(Number(djangoCount)).toBeGreaterThan(5000);

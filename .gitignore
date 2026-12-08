@@ -14,13 +14,13 @@ zeal/
 .claude/
 .playwright/
 
-# Regenerable shipped docset bundles — rebuild with `node make-bundles.mjs`.
+# Docset bundles older builds generated here (no longer built; the app ships no docs).
 web/docsets/
 
 # Superseded single-index corpus (SPEC §495) — regenerable with `node make-docs.mjs`.
 web/docs/
 
-# Loose benchmark / old-corpus SQLite indexes (regenerable; superseded by web/docsets).
+# Loose benchmark / old-corpus SQLite indexes (regenerable).
 bench.dsidx
 /docset.dsidx
 web/docset.dsidx
@@ -29,3 +29,10 @@ web/docset.dsidx
 # (real-docset.spec.mjs skips when absent; see CLAUDE.md.)
 Django.docset.zip
 Docker.docset.zip
+
+# Pipeline dry-run output
+out/
+
+# Deployable site build (deploy/build-site.mjs) and Wrangler state
+dist/
+.wrangler/

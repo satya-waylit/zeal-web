@@ -1,0 +1,36 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:best-practices", "schedule:weekly"],
+  "labels": ["dependencies"],
+  "packageRules": [
+    {
+      "description": "One PR a week for GitHub Actions; the digests stay pinned with the version in a comment.",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "DevDocs runs with the R2 write keys, so every bump is reviewed by hand.",
+      "matchPackageNames": ["freeCodeCamp/devdocs"],
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The DevDocs checkout in docsets.yml, pinned to a commit on main.",
+      "managerFilePatterns": ["/^\\.github/workflows/docsets\\.yml$/"],
+      "matchStrings": [
+        "repository: (?<depName>freeCodeCamp/devdocs)\\s+ref: (?<currentDigest>[0-9a-f]{40}) # (?<currentValue>main)"
+      ],
+      "datasourceTemplate": "git-refs",
+      "packageNameTemplate": "https://github.com/{{depName}}"
+    },
+    {
+      "customType": "regex",
+      "description": "godoc, installed by the Go prepare step.",
+      "managerFilePatterns": ["/^pipeline/prepare/go\\.sh$/"],
+      "matchStrings": ["go install (?<depName>golang\\.org/x/tools)/cmd/godoc@(?<currentValue>v[0-9.]+)"],
+      "datasourceTemplate": "go"
+    }
+  ]
+}

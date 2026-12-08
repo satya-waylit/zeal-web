@@ -3,14 +3,14 @@
 //
 // Failure UX (ROADMAP P1 "graceful degradation"). The classification logic is
 // unit-tested in failures.test.mjs; this proves the WIRING end-to-end: when the
-// offline/storage backend is unavailable, the app still boots read-only against
-// the built-in docsets, says so in a persistent banner, refuses imports with a
-// clear message, and lets the user dismiss the notice.
+// offline/storage backend is unavailable, the app still boots (with nothing
+// installed — there is nowhere to keep docs), says so in a persistent banner,
+// refuses imports with a clear message, and lets the user dismiss the notice.
 //
 // We simulate an unsupported environment by removing `navigator.serviceWorker`
 // before any page script runs (addInitScript) — the most faithful stand-in for a
-// browser/context without a Service Worker, which forces app.js down its
-// dev-server fallback (the same path a private window or insecure origin takes).
+// browser/context without a Service Worker (the same path a private window or
+// insecure origin takes).
 
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,7 @@ const FIXTURE = join(here, 'fixtures', 'Fixture.docset.zip');
 test.describe('degraded mode (no Service Worker)', () => {
     test.beforeEach(async ({ page }) => {
         // Strip the SW API before the app loads → registerServiceWorker() bails,
-        // opfsBackend stays false, and the dev-server fallback serves the bundles.
+        // opfsBackend stays false, and the registry starts empty.
         await page.addInitScript(() => {
             try { Object.defineProperty(navigator, 'serviceWorker', { get: () => undefined }); }
             catch { /* some engines forbid redefining; the delete below covers it */ }
@@ -32,7 +32,7 @@ test.describe('degraded mode (no Service Worker)', () => {
 
     test('boots read-only and shows the limited-mode banner', async ({ page }) => {
         await page.goto('/');
-        // The app still comes live (dev-server fallback over the static bundles).
+        // The app still comes live, empty.
         await expect(page.locator('#q')).toBeEnabled({ timeout: 20_000 });
 
         // The degraded notice is real UI, not a console.warn.
@@ -42,10 +42,11 @@ test.describe('degraded mode (no Service Worker)', () => {
         await expect(banner).toContainText(/Service Worker/i);
         await expect(banner).toContainText(/importing and offline use are disabled/i);
 
-        // Read-only still works: the built-in docsets loaded and search runs.
-        await expect(page.locator('#docsetList .rail-item')).toHaveCount(3);
+        // Nothing installed, and the search field still answers.
+        await expect(page.locator('#docsetList .rail-item')).toHaveCount(0);
+        await expect(page.locator('#content')).toContainText('No docs yet');
         await page.locator('#q').fill('echo');
-        await expect(page.locator('#meta')).toContainText(/hit|nothing here/, { timeout: 10_000 });
+        await expect(page.locator('#meta')).toContainText('nothing here', { timeout: 10_000 });
     });
 
     test('refuses an import with an actionable message', async ({ page }) => {
@@ -57,8 +58,8 @@ test.describe('degraded mode (no Service Worker)', () => {
         await page.setInputFiles('#docsetZip', FIXTURE);
         await expect(page.locator('#toast')).toContainText(/needs the OPFS\/Service-Worker backend/i, { timeout: 10_000 });
 
-        // It did not actually install: still the three built-in docsets.
-        await expect(page.locator('#docsetList .rail-item')).toHaveCount(3);
+        // It did not actually install.
+        await expect(page.locator('#docsetList .rail-item')).toHaveCount(0);
     });
 
     test('the banner can be dismissed', async ({ page }) => {

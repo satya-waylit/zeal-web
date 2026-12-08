@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 //
 // The search core, end-to-end in the browser: the ported zealScore UDF runs
-// inside sqlite-wasm over the seeded .dsidx files, the registry merges per-docset
+// inside sqlite-wasm over the installed docdb files (Redis began as ZDash), the registry merges per-docset
 // results, and the UI renders ranked rows with live fuzzy highlights. This is the
 // integration counterpart to fuzzy.test.mjs (which proves the scorer in node);
 // here the SAME scorer drives the real query path through WASM.
 
 import { test, expect } from '@playwright/test';
-import { bootApp, search, results } from './helpers.mjs';
+import { installFixtures, search, results } from './helpers.mjs';
 
-test.beforeEach(async ({ page }) => { await bootApp(page); });
+test.beforeEach(async ({ page }) => { await installFixtures(page); });
 
 test('a query returns ranked results with a latency readout', async ({ page }) => {
     await search(page, 'echo');
@@ -48,4 +48,11 @@ test('clearing the query returns to browse mode', async ({ page }) => {
     await search(page, 'echo');
     await page.locator('#q').fill('');
     await expect(page.locator('#meta')).toContainText(/browsing [\d,]+ symbols/);
+});
+
+test('a docset converted from ZDash (Redis) is searchable', async ({ page }) => {
+    await search(page, 'MGET');
+    const top = results(page).first();
+    await expect(top.locator('.name')).toHaveText('MGET');
+    await expect(top.locator('.sub')).toContainText('Redis');
 });

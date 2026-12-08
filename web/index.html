@@ -72,12 +72,14 @@
             <div class="rail-section">
                 <div class="rail-head">
                     <span>Docsets</span>
-                    <!-- Catalog (M5 §9.2): browse + download docsets from a feed,
-                         manage (update / remove) installed ones, and import local
+                    <!-- Catalog (M5 §9.2): browse the catalog,
+                         remove installed ones, and import local
                          files. Import controls have moved inside this dialog. -->
                     <button class="rail-manage" id="getDocsets" type="button"
-                            title="Browse catalog, install, and manage docsets"
-                            aria-label="Browse catalog and manage docsets">Get &amp; manage</button>
+                            title="Add and manage docsets"
+                            aria-label="Add and manage docsets"
+                            aria-haspopup="dialog" aria-expanded="false"
+                            aria-controls="catalog">Get &amp; manage</button>
                 </div>
                 <ul class="rail-list" id="docsetList" aria-label="Filter by docset"></ul>
                 <!-- Fallback picker (Firefox/Safari): a directory file input. The
@@ -111,8 +113,8 @@
         <section class="content" id="content" aria-label="Documentation reader" tabindex="-1"></section>
     </main>
 
-    <!-- Catalog / manage-docsets dialog (M5 §9.2): browse + download from a feed,
-         update / remove installed docsets, storage usage, CORS-proxy setting.
+    <!-- Manage-docsets dialog (M5 §9.2): catalog slot (#catalog-list),
+         remove installed docsets, local import, storage usage.
          Body is rendered by app.js (renderCatalog). -->
     <div class="modal" id="catalog" hidden>
         <div class="modal-backdrop" data-close></div>
