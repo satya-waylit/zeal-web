@@ -178,9 +178,10 @@ release.*** The work, by bucket:
 - ⬜ **Browser support matrix** — declare + test the Chromium / Firefox / Safari
   story (File System Access is Chromium-only; the webkitdirectory + zip paths cover
   the rest; the catalog path needs only `fetch`, OPFS and a Service Worker).
-- 🟡 **Distribution & ops** — hosting/deploy done (Cloudflare Workers static assets,
-  `deploy.yml`); PWA self-update messaging,
-  optional error monitoring.
+- 🟡 **Distribution & ops** — hosting/deploy done (Cloudflare Workers, `deploy.yml`);
+  each deploy that changes the app is a new service worker, applied on the next load
+  with an "Updated" toast. Left: checking for updates in a tab that stays open for
+  days (today the check runs at page load), optional error monitoring.
 - 🟡 **End-user docs** — `docs/USER_GUIDE.md` covers the catalog and local import;
   still to add: a supported-browsers table that matches the test matrix.
 

@@ -109,7 +109,10 @@ pnpm run pipeline:build -- --devdocs <devdocs checkout> --dry-run --only click
 
 `pnpm run build:site` writes the deployable site to `dist/site`: the tracked files
 under `web/` without tests or notes, a `_redirects` rule that serves `index.html` at
-`/`, and `CATALOG_URL` (when set) written into the copy's `config.mjs`. Cloudflare's
+`/`, and `CATALOG_URL` (when set) written into the copy's `config.mjs`. It appends a
+hash of the shipped files to `sw.js`'s `CACHE_VERSION`, so any change, a new catalog
+URL included, is a new service worker: the next load installs it, re-caches the app,
+reloads once and shows "Updated to the latest version." Cloudflare's
 HTML handling is off in `wrangler.jsonc`: its default redirects `/index.html` to `/`,
 and the installed app starts at `./index.html`, so offline launches would fail.
 

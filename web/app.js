@@ -1277,6 +1277,19 @@ function onFontDocClick(e) { if (!el.fontmenu.contains(e.target)) closeFontMenu(
 // Returns true if a controller is (or becomes) active — i.e. the OPFS/SW storage
 // backend is usable; false on no-SW environments (then the app runs empty, with
 // the limited-mode notice).
+const UPDATED_FLAG = 'zeal-updated';
+
+// After an update's reload (above), say so once. Each deploy that changes the app ships a
+// new sw.js (deploy/build-site.mjs stamps a content hash into its cache version).
+function announceUpdate() {
+    let updated = false;
+    try {
+        updated = sessionStorage.getItem(UPDATED_FLAG) === '1';
+        sessionStorage.removeItem(UPDATED_FLAG);
+    } catch { /* no storage */ }
+    if (updated) toast('Updated to the latest version.', 'ok');
+}
+
 async function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return false;
     try {
@@ -1296,9 +1309,13 @@ async function registerServiceWorker() {
         // If the page was already controlled, this is an UPDATE — reload once so the
         // new app shell takes effect. (On first install wasControlled is false, so
         // we skip the reload and fall through to the first-load wait below.)
+        // The flag survives the reload, so the reloaded page can say why it reloaded.
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (wasControlled) window.location.reload();
+            if (!wasControlled) return;
+            try { sessionStorage.setItem(UPDATED_FLAG, '1'); } catch { /* no storage: reload silently */ }
+            window.location.reload();
         });
+        announceUpdate();
 
         // Ensure THIS page is controlled (first load: the SW activates with
         // clients.claim(), but the controller may attach a tick later).

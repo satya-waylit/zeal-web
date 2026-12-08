@@ -22,6 +22,8 @@
 // same-origin does NOT weaken that — sandboxing is enforced by the iframe attr,
 // independent of where the bytes come from.
 
+// Deploys append a hash of the shipped files (deploy/build-site.mjs), so every deploy that
+// changes the app is a new worker. Bump the base only when the cache layout itself changes.
 const CACHE_VERSION = 'zeal-shell-v14';   // docs catalog: + catalog.mjs / config.mjs; catalog + .docdb fetches bypass the cache
 const DOCSET_PREFIX = '/zeal-docset/';
 
