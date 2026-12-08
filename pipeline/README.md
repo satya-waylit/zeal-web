@@ -35,8 +35,8 @@ pick up new doc versions. The `zizmor` workflow audits `.github/` on every chang
 ## R2 environment
 
 `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (public bucket),
-and optionally `R2_ARCHIVE_BUCKET` (a separate private bucket). In CI these are secrets of
-the `release` environment, used by `.github/workflows/docsets.yml`; until the first four are
+and optionally `R2_ARCHIVE_BUCKET` (a separate private bucket). In CI the three credentials
+are secrets of the `release` environment and the two bucket names are variables there, used by `.github/workflows/docsets.yml`; until the first four are
 all set, its first step fails the run and names the missing ones. The build job's timeout is
 240 minutes. When `R2_ARCHIVE_BUCKET` is unset, archiving is skipped with a log
 line.
