@@ -59,7 +59,7 @@ jobs:
       # No pnpm store cache in a job that holds the R2 keys.
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          runtime: node@22
+          runtime: node@26
           require-lockfile: true
       # DevDocs unpacks the source archives of several docs (python, django, javascript,
       # bash, postgresql, ...) with bsdtar, which the runner image lacks.

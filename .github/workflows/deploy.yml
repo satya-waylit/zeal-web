@@ -32,7 +32,7 @@ jobs:
       # No dependency cache in a job that holds deploy credentials.
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          runtime: node@22
+          runtime: node@26
           require-lockfile: true
       - name: Build site
         env:
