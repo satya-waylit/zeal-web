@@ -284,6 +284,12 @@ export async function run(opts = {}) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2).filter((a, i) => !(i === 0 && a === '--'));
   const { values } = parseArgs({ args, options: { devdocs: { type: 'string' }, only: { type: 'string' }, 'dry-run': { type: 'boolean' }, out: { type: 'string' } } });
-  const { exitCode } = await run({ devdocs: values.devdocs, only: values.only, dryRun: values['dry-run'], outDir: values.out });
-  process.exit(exitCode);
+  try {
+    const { exitCode } = await run({ devdocs: values.devdocs, only: values.only, dryRun: values['dry-run'], outDir: values.out });
+    process.exit(exitCode);
+  } catch (e) {
+    // Setup failures (e.g. an R2 bucket that can't be reached): one readable line, not a stack.
+    console.error(`FAILED ${e.message}`);
+    process.exit(1);
+  }
 }
