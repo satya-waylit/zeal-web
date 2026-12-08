@@ -41,34 +41,24 @@ all set, its first step fails the run and names the missing ones. The build job'
 240 minutes. When `R2_ARCHIVE_BUCKET` is unset, archiving is skipped with a log
 line.
 
-### CORS on the public bucket
+### Serving: private bucket, read through the app's Worker
 
-The PWA fetches `catalog.json` and the `.docdb` files straight from the public bucket, from
-the app's own origin, so the bucket needs a CORS policy that allows `GET` and `HEAD` from
-every origin the app is served from (production, plus `http://localhost:8080` if you test
-against the real bucket locally). Without it the browser blocks the responses and the app
-says it can't reach the catalog. Set it in the Cloudflare dashboard (R2 > bucket > Settings >
-CORS policy) or with `wrangler r2 bucket cors set <bucket> --file cors.json`. The R2 policy
-applies to the whole bucket, which only holds `catalog.json` and `docs/`:
+The bucket has no public URL (no r2.dev, no custom domain) and needs no CORS policy. The
+app's Worker (`worker/index.mjs`, bound in `wrangler.jsonc`) serves `/catalog.json` and
+`/docs/*.docdb` read-only from it, on the app's own origin, with the `Content-Type`,
+`Cache-Control` and ETag stored on each object. Every other key is a 404, and only
+`GET`/`HEAD` are allowed. Set the `release` environment's `CATALOG_URL` to the app's
+address plus `/catalog.json`, e.g. `https://zeal-web.<subdomain>.workers.dev/catalog.json`.
 
-```json
-[
-  {
-    "AllowedOrigins": ["https://docs.example.com", "http://localhost:8080"],
-    "AllowedMethods": ["GET", "HEAD"],
-    "AllowedHeaders": ["*"],
-    "MaxAgeSeconds": 86400
-  }
-]
-```
-
-Replace the origins with yours (scheme + host + port, no trailing slash): the app's Workers
-URL (`https://zeal-web.<subdomain>.workers.dev`) and any custom domain on it. The private
-archive bucket needs no CORS policy.
+Costs under bot traffic: on Workers Free, requests that run the script stop at the daily
+request limit (Cloudflare answers 429) rather than being billed, and every R2 read goes
+through the script, so R2 reads stay under that limit too. Static app files don't run the
+script. If the account moves to Workers Paid, add billing alerts and a per-client rate
+limit in the Worker first.
 
 ## Bucket layout
 
-Public bucket (`R2_BUCKET`), fronted by the r2.dev URL or a custom domain:
+Docs bucket (`R2_BUCKET`), private, read through the app's Worker:
 
 - `catalog.json` - `Cache-Control: no-cache`. Re-uploaded after each doc that changes it,
   right after that doc's own file, so a job that times out keeps every doc already built.

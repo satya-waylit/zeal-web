@@ -315,7 +315,8 @@ All scraping and conversion happens in CI, never in the browser.
 `pipeline/overlay/` for docs DevDocs lacks, e.g. `crispy_forms`) per the recipes in
 `pipeline/docs.json`, repacks each doc version into a docdb (`devdocs-to-docdb.mjs`,
 reusing `web/docdb.mjs`), builds `catalog.json`, and uploads to Cloudflare R2
-(`r2.mjs`): a public bucket with `catalog.json` and `docs/`, and an optional private
+(`r2.mjs`): a private bucket with `catalog.json` and `docs/`, which the app's Worker
+(`worker/index.mjs`) serves read-only on the app's own origin, and an optional private
 bucket for raw archives. **Version rules** (`versions.mjs`): a version is the
 project's own `major` or `minor` series (or `none` for a single rolling doc); bug-fix
 releases fold in and republish in place; the catalog keeps the newest 3 plus any
