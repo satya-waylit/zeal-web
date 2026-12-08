@@ -1,6 +1,6 @@
-# Install scripts pnpm may run. Wrangler's esbuild and workerd postinstalls only fetch or
-# check native binaries for bundling a Worker script and for `wrangler dev`; deploying
-# static assets needs neither, and `wrangler dev` still runs without them.
+# Install scripts pnpm may run. Wrangler's esbuild and workerd postinstalls only check the
+# native binaries their platform packages already install; bundling the Worker script
+# (`wrangler deploy`) and `wrangler dev` both run without them.
 allowBuilds:
   esbuild: false
   workerd: false

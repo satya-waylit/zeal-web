@@ -188,10 +188,10 @@ release.*** The work, by bucket:
 
 ## Next steps (docs pipeline follow-ups)
 
-1. ⬜ **Create the R2 bucket and set the catalog URL** — a public bucket for
-   `catalog.json` + `docs/`, an optional private bucket for archives, the repo
-   `release` environment's secrets and `CATALOG_URL` variable (README, "CI and
-   deployment"), and the bucket's CORS policy (`pipeline/README.md`). Until then the app
+1. ⬜ **Create the R2 buckets and set the catalog URL** — a private bucket for
+   `catalog.json` + `docs/` (read through the app's Worker, `worker/index.mjs`), an
+   optional private bucket for archives, and the `release` environment's secrets and
+   variables, `CATALOG_URL` included (README, "CI and deployment"). Until then the app
    deploys with no catalog and only local import works, and the scheduled build fails
    naming the missing secrets.
 2. ⬜ **Verify the first CI scrape** — run `docsets.yml` (manual dispatch, `only` one
@@ -202,9 +202,9 @@ release.*** The work, by bucket:
 3. ⬜ **Backfill supported versions later, if wanted** — the pipeline starts from
    the latest and keeps the newest three plus anything still supported; older
    supported releases (e.g. earlier Django LTS) can be added by hand when needed.
-4. ⬜ **A custom domain** for the bucket, so the catalog URL stays stable if the
-   storage host changes (the r2.dev URL is rate-limited and not meant for
-   production).
+4. ⬜ **A custom domain** for the app, if wanted. The docs are served through the app's
+   Worker (no r2.dev), so only `CATALOG_URL` changes; a zone also enables CDN caching of
+   the Worker's responses (the Cache API is unavailable on workers.dev).
 5. ⬜ **Set verified `prepare` steps for python, bash, redis; verify go in CI** —
    go now has a `prepare` that starts a local `godoc` on :6060 for DevDocs' Go
    scraper (checked locally, unverified until the first CI run). python, bash and

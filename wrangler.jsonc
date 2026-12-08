@@ -1,18 +1,30 @@
 // Copyright (c) 2026 Waylit
 // SPDX-License-Identifier: MIT
 //
-// The web app as an assets-only Cloudflare Worker: no script, just the static files that
-// deploy/build-site.mjs writes to dist/site. Deployed by .github/workflows/deploy.yml.
-// Assets are served with an ETag and `Cache-Control: public, max-age=0, must-revalidate`,
-// so a deploy reaches the service worker's revalidation on the next load.
-// html_handling is off so /index.html (the PWA's start_url) is served as-is instead of
-// redirected to /; the _redirects file build-site writes serves index.html at /.
+// The web app on Cloudflare Workers. Deployed by .github/workflows/deploy.yml.
+//
+// Static assets: the files deploy/build-site.mjs writes to dist/site, served without running
+// any script (free, uncounted requests). They get an ETag and `Cache-Control: public,
+// max-age=0, must-revalidate`, so a deploy reaches the service worker's revalidation on the
+// next load. html_handling is off so /index.html (the PWA's start_url) is served as-is
+// instead of redirected to /; the _redirects file build-site writes serves index.html at /.
+//
+// Docs: /catalog.json and /docs/* run worker/index.mjs first, which serves them read-only
+// from the private `zeal-docs` bucket (the pipeline's R2_BUCKET). Keep bucket_name in step
+// with the release environment's R2_BUCKET variable.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "zeal-web",
+  "main": "./worker/index.mjs",
   "compatibility_date": "2026-12-07",
   "assets": {
     "directory": "./dist/site",
-    "html_handling": "none"
-  }
+    "html_handling": "none",
+    "run_worker_first": ["/catalog.json", "/docs/*"]
+  },
+  "r2_buckets": [
+    { "binding": "DOCS", "bucket_name": "zeal-docs" }
+  ],
+  // Workers Logs off: per-request logs aren't needed, and a bot flood shouldn't fill them.
+  "observability": { "enabled": false }
 }

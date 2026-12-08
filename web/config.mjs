@@ -3,8 +3,9 @@
 //
 // App configuration.
 
-// Where the docs catalog lives. Set this to the public R2 URL of `catalog.json`
-// (e.g. https://pub-<id>.r2.dev/catalog.json) once the bucket exists. Empty means
+// Where the docs catalog lives. Empty in the source: the deploy writes the release
+// environment's CATALOG_URL here (deploy/build-site.mjs), the app's own
+// https://<app address>/catalog.json, served by worker/index.mjs. Empty means
 // no catalog: the add-docs dialog says none is set up (no Retry) and local import
 // still works. localStorage['zeal-catalog-url'] overrides it (tests, staging).
 export const DEFAULT_CATALOG_URL = '';

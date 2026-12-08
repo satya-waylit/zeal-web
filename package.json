@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.26.0",
   "type": "module",
   "scripts": {
-    "test:unit": "node fuzzy.test.mjs && node web/docdb.test.mjs && node web/catalog.test.mjs && node web/docset-convert.test.mjs && node web/import.test.mjs && node pipeline/test/sphinx-inventory.test.mjs && node pipeline/test/devdocs-to-docdb.test.mjs && node pipeline/test/versions.test.mjs && node pipeline/test/catalog.test.mjs && node pipeline/test/build.test.mjs && node pipeline/test/seam.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs && node deploy/build-site.test.mjs",
+    "test:unit": "node fuzzy.test.mjs && node web/docdb.test.mjs && node web/catalog.test.mjs && node web/docset-convert.test.mjs && node web/import.test.mjs && node pipeline/test/sphinx-inventory.test.mjs && node pipeline/test/devdocs-to-docdb.test.mjs && node pipeline/test/versions.test.mjs && node pipeline/test/catalog.test.mjs && node pipeline/test/build.test.mjs && node pipeline/test/seam.test.mjs && node web/failures.test.mjs && node web/a11y-contrast.test.mjs && node deploy/build-site.test.mjs && node worker/index.test.mjs",
     "pipeline:build": "node pipeline/build.mjs",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",

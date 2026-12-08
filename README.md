@@ -99,8 +99,10 @@ pnpm run pipeline:build -- --devdocs <devdocs checkout> --dry-run --only click
 - **`ci.yml`** runs the unit tests, builds the site, checks the Wrangler config
   (`wrangler deploy --dry-run`) and runs the e2e suite, on every pull request.
 - **`deploy.yml`** runs on every push to main: it calls `ci.yml`, then deploys the app
-  to Cloudflare Workers as static assets (`wrangler.jsonc`) from the **`release`**
-  environment, which only main can deploy to.
+  to Cloudflare Workers (`wrangler.jsonc`) from the **`release`** environment, which only
+  main can deploy to. The app is static assets; a small script (`worker/index.mjs`) serves
+  `/catalog.json` and `/docs/*` read-only from the private docs bucket, so the app and its
+  catalog share one origin (no public bucket, no CORS).
 - **`docsets.yml`** (weekly, or by hand) builds the docs and publishes them to R2, also
   from `release` (see [`pipeline/README.md`](./pipeline/README.md)).
 - **`zizmor.yml`** audits the workflows when they change.
@@ -117,9 +119,9 @@ The `release` environment needs:
 | --- | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | secret | deploy (an account token with *Edit Cloudflare Workers*) |
 | `CLOUDFLARE_ACCOUNT_ID` | secret | deploy |
-| `CATALOG_URL` | variable | deploy (the public `catalog.json` URL; blank deploys with no catalog) |
+| `CATALOG_URL` | variable | deploy (`https://<app address>/catalog.json`; blank deploys with no catalog) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | secrets | docsets |
-| `R2_BUCKET` | variable | docsets (the public bucket's name) |
+| `R2_BUCKET` | variable | docsets (the docs bucket's name; must match `bucket_name` in `wrangler.jsonc`) |
 | `R2_ARCHIVE_BUCKET` | variable, optional | docsets (the private archive bucket's name) |
 
 ## Foundations (what the spike proved, now the base)
