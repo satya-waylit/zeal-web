@@ -24,13 +24,6 @@
       ],
       "datasourceTemplate": "git-refs",
       "packageNameTemplate": "https://github.com/{{depName}}"
-    },
-    {
-      "customType": "regex",
-      "description": "godoc, installed by the Go prepare step.",
-      "managerFilePatterns": ["/^pipeline/prepare/go\\.sh$/"],
-      "matchStrings": ["go install (?<depName>golang\\.org/x/tools)/cmd/godoc@(?<currentValue>v[0-9.]+)"],
-      "datasourceTemplate": "go"
     }
   ]
 }

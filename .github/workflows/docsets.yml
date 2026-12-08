@@ -56,12 +56,21 @@ jobs:
         with:
           working-directory: devdocs
           bundler-cache: true
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      # No pnpm store cache in a job that holds the R2 keys.
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          runtime: node@22
+          require-lockfile: true
+      # DevDocs unpacks the source archives of several docs (python, django, javascript,
+      # bash, postgresql, ...) with bsdtar, which the runner image lacks.
+      - name: Install bsdtar
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libarchive-tools
+      # The go recipe's prepare (pipeline/prepare/go.sh) uses this Go only to install
+      # golang.org/dl and godoc; it downloads the exact release DevDocs declares itself.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache: false
       - name: Build and publish docsets
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}

@@ -27,7 +27,10 @@ write keys, so nothing it executes floats:
 - Every action in `.github/workflows/` is pinned to a commit SHA, with the version in a comment.
 - The DevDocs checkout in `docsets.yml` is pinned to a commit on its `main`. New doc releases
   arrive through DevDocs' scrapers, so they reach the catalog only after that pin moves.
-- `godoc` in `prepare/go.sh` is pinned to a `golang.org/x/tools` release.
+- `godoc` in `prepare/go.sh` is `golang.org/x/tools/cmd/godoc@v0.1.0-deprecated`: godoc left
+  `golang.org/x/tools` after v0.36.0, and that frozen module is its last release, so Renovate
+  doesn't track it. The workflow sets up Go with `actions/setup-go`, and `bsdtar`
+  (`libarchive-tools`), which DevDocs needs to unpack several docs' source archives.
 
 Renovate (`renovate.json`) proposes updates for all three weekly; merge the DevDocs bump to
 pick up new doc versions. The `zizmor` workflow audits `.github/` on every change to it.
