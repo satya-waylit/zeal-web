@@ -118,8 +118,9 @@ The `release` environment needs:
 | `CLOUDFLARE_API_TOKEN` | secret | deploy (an account token with *Edit Cloudflare Workers*) |
 | `CLOUDFLARE_ACCOUNT_ID` | secret | deploy |
 | `CATALOG_URL` | variable | deploy (the public `catalog.json` URL; blank deploys with no catalog) |
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | secrets | docsets |
-| `R2_ARCHIVE_BUCKET` | secret, optional | docsets |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | secrets | docsets |
+| `R2_BUCKET` | variable | docsets (the public bucket's name) |
+| `R2_ARCHIVE_BUCKET` | variable, optional | docsets (the private archive bucket's name) |
 
 ## Foundations (what the spike proved, now the base)
 
